@@ -3,8 +3,11 @@
 # parts that decide something by themselves — rig incidents, the outcome
 # verdict, expectation patterns, the evidence rule, the findings ledger, the
 # session comparison and the seeded-defect score (with a stand-in for the CLI),
-# the device profile's save and restore (with a stand-in for adb), and whole
-# persona runs end to end against a stand-in device and model.
+# the device profile's save and restore and the Android preflight (with a
+# stand-in for adb), the driver contract (every lib/driver-*.sh defines every
+# function lib/device.sh lists, PLATFORM picks one, and nothing outside the
+# Android driver talks to adb), and whole persona runs end to end against a
+# stand-in device and model.
 #
 #   bash engine/selftest.sh
 #
@@ -23,6 +26,7 @@ CONFIG_DIR="$T"
 HISTORY_DIR="$T/history"
 RUNS_DIR="$T/runs"
 APP_NAME="Selftest"
+PLATFORM=android
 SYNTHESIS_LANG=en
 STALL_SECONDS=180
 POST_STALL_SECONDS=180
@@ -357,16 +361,24 @@ check "history: the raw-data link follows RUNS_DIR" \
 # call; ADB_FAIL=font or ADB_FAIL=night makes that one "put" fail. The rest of
 # what it answers is for the run-loop test below: a screenshot, a UI dump with
 # one button (and a developer id that must never reach the persona), a focused
-# window, a hidden keyboard; input and app commands are only logged.
+# window, a hidden keyboard; input and app commands are only logged. For the
+# preflight checks it lists one connected device (FAKE_SERIAL, emulator-5554
+# by default), a 1080x2400 screen, the app as installed (ADB_FAIL=pm: not
+# installed) and its versionName; an install is only logged.
 # shellcheck source=lib/device.sh
 source "$DIR/lib/device.sh"
 mkdir -p "$T/bin" "$T/dev"
 cat >"$T/bin/adb" <<'EOF'
 #!/bin/bash
 D="${FAKE_DEVICE:?}"
+[ "$1" = devices ] && { printf 'List of devices attached\n%s\tdevice\n\n' "${FAKE_SERIAL:-emulator-5554}"; exit 0; }
 shift 2 # -s <serial>
 echo "$*" >>"$D/calls"
 case "$*" in
+  "shell wm size") echo "Physical size: 1080x2400" ;;
+  "install -r "*) ;;
+  "shell pm path "*) [ "${ADB_FAIL:-}" != pm ] || exit 1; echo "package:/x/base.apk" ;;
+  "shell dumpsys package "*) printf '    versionName=1.3.1\r\n    versionName=0.9\n' ;;
   "shell settings get system font_scale") cat "$D/font" ;;
   "shell settings put system font_scale "*) [ "${ADB_FAIL:-}" != font ] || exit 1; echo "${!#}" >"$D/font" ;;
   "shell cmd uimode night") echo "Night mode: $(cat "$D/night")" ;;
@@ -428,6 +440,132 @@ PATH="$T/bin:$PATH" RUNS_DIR="$RUNS_DIR" ANDROID_SERIAL="$ANDROID_SERIAL" "$BASH
   echo carried-on >"$FAKE_DEVICE/after-term"' _ "$DIR" 2>/dev/null
 check "profile: TERM in the middle of a run ends the session and restores on exit" \
   "$? $(on_device)|$(cat "$T/dev/after-term" 2>/dev/null)" "143 1.0 no |"
+
+# --- the driver contract ----------------------------------------------------------------------------
+#
+# device.sh lists the functions every driver must define (DRIVER_FUNCTIONS) and
+# loads lib/driver-<PLATFORM>.sh. A driver is checked in a process of its own
+# that sources nothing else, so a function the selftest or device.sh defines
+# cannot stand in for one the driver lacks.
+
+check "driver contract: DRIVER_FUNCTIONS names 25 distinct functions" \
+  "$(printf '%s\n' ${DRIVER_FUNCTIONS:-} | sort -u | grep -c .)" "25"
+check "driver contract: there is an Android driver" \
+  "$([ -f "$DIR/lib/driver-android.sh" ] && echo yes)" "yes"
+for drv in "$DIR"/lib/driver-*.sh; do
+  [ -f "$drv" ] || continue
+  check "driver contract: $(basename "$drv") defines every contract function" \
+    "$(env -i PATH="$PATH" "$BASH" -c '
+      source "$1" >/dev/null 2>&1
+      for f in $2; do declare -F "$f" >/dev/null || printf "%s " "$f"; done' _ "$drv" "${DRIVER_FUNCTIONS:-}")" ""
+done
+
+# driver_file <platform> — the driver's path on stdout, or a message on stderr
+# and 1. Only android and web are names, so nothing else becomes a path.
+drv_out="$(driver_file android 2>/dev/null)"
+check "driver_file: android is lib/driver-android.sh" "$? $drv_out" "0 $DIR/lib/driver-android.sh"
+drv_out="$(driver_file ios 2>&1 >/dev/null)"
+check "driver_file: an unknown platform is refused and named" \
+  "$? $(printf '%s\n' "$drv_out" | grep -c "unknown PLATFORM 'ios'")" "1 1"
+drv_out="$(driver_file "" 2>/dev/null)"
+check "driver_file: an empty platform is refused" "$? [$drv_out]" "1 []"
+drv_out="$(driver_file ../lib/driver-android 2>/dev/null)"
+check "driver_file: a path is not a platform" "$? [$drv_out]" "1 []"
+# Flips in stage 2, when lib/driver-web.sh exists.
+drv_out="$(driver_file web 2>&1 >/dev/null)"
+check "driver_file: web has no driver yet" "$? $(printf '%s\n' "$drv_out" | grep -c 'no driver')" "1 1"
+
+# The loader, in a shell of its own as run.sh uses it: an unknown PLATFORM ends
+# the run before anything else happens; none at all means Android.
+drv_out="$(PLATFORM=ios "$BASH" -c '
+  source "$1/lib/common.sh"
+  source "$1/lib/device.sh"
+  echo loaded' _ "$DIR" 2>"$T/loader-err")"
+check "loader: an unknown PLATFORM dies with its name, and nothing after it runs" \
+  "$? [$drv_out] $(grep -c "ERROR: unknown PLATFORM 'ios'" "$T/loader-err")" "1 [] 1"
+loaded_android() { declare -F adbs >/dev/null && declare -F keyboard_hide >/dev/null && echo android; }
+check "loader: an empty PLATFORM loads the Android driver" \
+  "$(PLATFORM= "$BASH" -c 'source "$1/lib/common.sh"; source "$1/lib/device.sh"; '"$(declare -f loaded_android)"'; loaded_android' _ "$DIR" 2>/dev/null)" "android"
+check "loader: no PLATFORM at all loads the Android driver" \
+  "$(env -u PLATFORM "$BASH" -c 'source "$1/lib/common.sh"; source "$1/lib/device.sh"; '"$(declare -f loaded_android)"'; loaded_android' _ "$DIR" 2>/dev/null)" "android"
+# A script outside the engine that sources device.sh alone, by a relative path,
+# with no common.sh and no PLATFORM, still gets the Android helpers.
+check "loader: device.sh sourced on its own still works" \
+  "$(cd "$DIR/.." && env -u PLATFORM "$BASH" -c 'source engine/lib/device.sh && declare -F keyboard_hide >/dev/null && echo ok' 2>/dev/null)" "ok"
+
+# load_config: PLATFORM comes from config.sh alone, android when it is not
+# there, and only Android needs ANDROID_SERIAL.
+mkdir -p "$T/lc/android" "$T/lc/web"
+for c in android web; do
+  echo 'A notes app.' >"$T/lc/$c/brief.md"
+  printf '%s\n' 'APP_ID=com.example.fake' "APP_REPO=\"$T/lc\"" >"$T/lc/$c/config.sh"
+done
+echo 'PLATFORM=web' >>"$T/lc/web/config.sh"
+check "load_config: no PLATFORM in config.sh is android, whatever the environment says" \
+  "$( (export PLATFORM=x86 ANDROID_SERIAL=emulator-5554; load_config "$T/lc/android"; echo "$PLATFORM") 2>/dev/null)" "android"
+drv_out="$( (unset ANDROID_SERIAL PLATFORM; load_config "$T/lc/android"; echo survived) 2>"$T/lc/err")"
+check "load_config: Android without ANDROID_SERIAL dies" \
+  "[$drv_out] $(grep -c 'config.sh must set ANDROID_SERIAL' "$T/lc/err")" "[] 1"
+check "load_config: web needs no ANDROID_SERIAL" \
+  "$( (unset ANDROID_SERIAL PLATFORM; load_config "$T/lc/web"; echo "survived $PLATFORM") 2>/dev/null)" "survived web"
+
+# --- the Android preflight, against the stand-in adb --------------------------------------------------
+#
+# What run.sh does before the first persona, through the driver: the device is
+# there and how big, its name for the log, a profile a killed session left
+# behind, the install, the version. Each in a subshell, since die exits.
+
+# on_fake — the settings the preflight reads, pointed at the stand-in.
+on_fake() {
+  export PATH="$T/bin:$PATH"
+  APP_ID=com.example.fake SHOT_WIDTH=540 ANDROID_SERIAL=emulator-5554
+  unset APK ADB_FAIL FAKE_SERIAL
+}
+check "preflight: device_check reads the screen size and the screenshot scale" \
+  "$( (on_fake; device_check; echo "$DEV_W $DEV_H $SCALE $SHOT_HEIGHT") 2>/dev/null)" "1080 2400 2.000000 1200"
+drv_out="$( (on_fake; export FAKE_SERIAL=other; device_check; echo carried-on) 2>"$T/pre-err")"
+check "preflight: device_check dies when the configured device is not connected" \
+  "$? [$drv_out] $(grep -c 'not connected' "$T/pre-err")" "1 [] 1"
+check "preflight: device_name is the serial" "$( (on_fake; device_name) 2>/dev/null)" "emulator-5554"
+
+dev_set 1.0 no
+(on_fake; app_install) >/dev/null 2>&1
+check "preflight: app_install with no APK only checks the app is there" \
+  "$? $(tr '\n' '|' <"$T/dev/calls")" "0 shell pm path com.example.fake|"
+dev_set 1.0 no
+(on_fake; APK=/x.apk; app_install) >/dev/null 2>"$T/pre-err"
+check "preflight: app_install with an APK installs it, then checks the app is there" \
+  "$? $(tr '\n' '|' <"$T/dev/calls") $(grep -c 'install: /x.apk' "$T/pre-err")" \
+  "0 install -r /x.apk|shell pm path com.example.fake| 1"
+dev_set 1.0 no
+drv_out="$( (on_fake; export ADB_FAIL=pm; app_install; echo carried-on) 2>"$T/pre-err")"
+check "preflight: app_install dies when the app is not on the device" \
+  "$? [$drv_out] $(grep -c 'com.example.fake is not installed on emulator-5554' "$T/pre-err")" "1 [] 1"
+check "preflight: app_version is the first versionName, without the carriage return" \
+  "$( (on_fake; app_version) 2>/dev/null)" "1.3.1"
+
+# A session killed with -9 left the device at a persona's profile and the
+# device's own in the file: the next preflight puts it back and says so.
+dev_set 1.3 yes
+printf '1.0\tno\n' >"$(device_profile_file)"
+(on_fake; device_profile_recover) 2>"$T/pre-err"
+check "preflight: a profile left behind is restored, and the file is gone" "$? $(on_device)" "0 1.0 no "
+check "preflight: the restore of a left-behind profile is announced" \
+  "$(sed 's/^\[persona-lab [0-9:]*\] //' "$T/pre-err")" \
+  "WARNING: an earlier session ended without restoring the device's font scale and theme (1.0 no) — restoring them"
+rm -f "$(device_profile_file)"
+dev_set 1.0 no
+(on_fake; device_profile_recover) 2>/dev/null
+check "preflight: with nothing left behind, the recovery makes no device call" \
+  "$? $(wc -l <"$T/dev/calls" | tr -d ' ')" "0 0"
+
+# Nothing outside the Android driver talks to adb or reads ANDROID_SERIAL;
+# load_config's check and export of it are the one exception.
+check "driver contract: no adb and no ANDROID_SERIAL outside the Android driver" \
+  "$(cd "$DIR" && grep -nE '(^|[^A-Za-z_])adbs? |ANDROID_SERIAL' run.sh verify-isolation.sh lib/*.sh |
+    grep -v '^lib/driver-android\.sh:' |
+    grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' |
+    grep -vE '^lib/common\.sh:[0-9]+:.*ANDROID_SERIAL')" ""
 
 # --- the run loop, end to end, with no device and no model -----------------------------------------
 #

@@ -23,12 +23,15 @@ die() {
 load_config() {
   CONFIG_DIR="$(cd "$1" && pwd)" || die "no such config dir: $1"
   [ -f "$CONFIG_DIR/config.sh" ] || die "missing $CONFIG_DIR/config.sh (copy engine/templates/config.sh)"
+  # PLATFORM comes from config.sh alone: an exported one must not leak in.
+  unset PLATFORM
   # shellcheck source=/dev/null
   source "$CONFIG_DIR/config.sh"
 
   : "${APP_ID:?config.sh must set APP_ID}"
   : "${APP_REPO:?config.sh must set APP_REPO}"
-  : "${ANDROID_SERIAL:?config.sh must set ANDROID_SERIAL}"
+  PLATFORM="${PLATFORM:-android}"
+  [ "$PLATFORM" != android ] || : "${ANDROID_SERIAL:?config.sh must set ANDROID_SERIAL}"
   APP_NAME="${APP_NAME:-$APP_ID}"
   APP_LANGUAGES="${APP_LANGUAGES:-en}"
   STATES="${STATES:-fresh}"

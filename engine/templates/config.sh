@@ -5,10 +5,11 @@
 APP_NAME="<App name>"
 APP_ID="<com.example.app>"
 APP_REPO="$(cd "$CONFIG_DIR/../.." && pwd)"   # the repository the synthesis reads
-ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"
+PLATFORM=android               # android (adb: an emulator or a phone) | web — picks engine/lib/driver-<platform>.sh
+ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"   # PLATFORM=android
 
 BUILD_CMD="${BUILD_CMD:-}"   # optional, run in APP_REPO before the session
-APK="${APK:-}"               # optional, installed with adb install -r
+APK="${APK:-}"               # optional, PLATFORM=android, installed with adb install -r
 
 APP_LANGUAGES="en"           # personas' languages; app UI set via per-app locale
 
@@ -17,7 +18,7 @@ STATE_DESC_fresh="first launch right after installing; no data of their own yet"
 STATE_PERSONA_fresh="You have just installed the app from the store and are opening it for the first time."
 
 # reset_app <state> <lang> — known state, app launched. Engine helpers:
-# app_stop, app_clear, app_set_locale <bcp47>, app_start, adbs <adb args…>.
+# app_stop, app_clear, app_set_locale <bcp47>, app_start, adbs <adb args…> (android only).
 reset_app() {
   case "$1" in
     fresh) app_stop; app_clear; app_set_locale "$2"; app_start ;;

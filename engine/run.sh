@@ -43,8 +43,6 @@ set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
-# shellcheck source=lib/device.sh
-source "$DIR/lib/device.sh"
 # shellcheck source=lib/report.sh
 source "$DIR/lib/report.sh"
 # shellcheck source=lib/persona-loop.sh
@@ -63,6 +61,9 @@ source "$DIR/lib/compare.sh"
 [ $# -ge 1 ] || die "usage: $0 <config-dir> [options] — see the header of this file"
 load_config "$1"
 shift
+# The device driver follows the config: PLATFORM is set in config.sh.
+# shellcheck source=lib/device.sh
+source "$DIR/lib/device.sh"
 
 COUNT="$PERSONA_COUNT"
 RUNS="$RUNS_PER_PERSONA"
@@ -200,27 +201,20 @@ fi
 # --- 1. preflight -----------------------------------------------------------------
 
 device_check
-log "device $ANDROID_SERIAL ${DEV_W}x${DEV_H}, screenshots ${SHOT_WIDTH}x${SHOT_HEIGHT}"
+log "device $(device_name) ${DEV_W}x${DEV_H}, screenshots ${SHOT_WIDTH}x${SHOT_HEIGHT}"
 # A session that died without a trap (kill -9, a host that went down) left the
 # device at its last persona's font scale and theme. Put the device's own back
 # before anything touches the app; from here on, any exit a shell can trap
 # does it.
-if [ -s "$(device_profile_file)" ]; then
-  log "WARNING: an earlier session ended without restoring the device's font scale and theme ($(tr '\t' ' ' <"$(device_profile_file)")) — restoring them"
-  device_profile_restore || die "could not restore the device profile kept in $(device_profile_file)"
-fi
+device_profile_recover
 device_exit_traps
 command -v ffmpeg >/dev/null || log "WARNING: ffmpeg missing — no compact video"
 if [ -n "${BUILD_CMD:-}" ]; then
   log "build: $BUILD_CMD"
   (cd "$APP_REPO" && eval "$BUILD_CMD") || die "build failed"
 fi
-if [ -n "${APK:-}" ]; then
-  log "install: $APK"
-  adbs install -r "$APK" >/dev/null || die "install failed (signature mismatch? uninstall $APP_ID first)"
-fi
-adbs shell pm path "$APP_ID" >/dev/null 2>&1 || die "$APP_ID is not installed on $ANDROID_SERIAL"
-APP_VERSION="$(adbs shell dumpsys package "$APP_ID" | sed -n 's/.*versionName=//p' | head -1 | tr -d '\r')"
+app_install
+APP_VERSION="$(app_version)"
 
 SESSION_ID="$(date +%Y%m%d-%H%M%S)"
 SESSION="$RUNS_DIR/$SESSION_ID"

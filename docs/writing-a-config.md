@@ -37,6 +37,12 @@ a `+` when the engine had uncommitted changes.
 An app detail goes in the app's `config/config.sh` (or a hook there), never in
 the engine.
 
+`PLATFORM` in `config.sh` picks the device driver, `engine/lib/driver-<platform>.sh`.
+`android` (adb) is the default and so far the only one. The hook helpers
+(`app_*`, `ui_nodes`/`ui_texts`/`ui_collect`, `tap_dev`, `keyboard_hide`,
+`clipboard_set`, `gallery_*`) belong to every driver; `adbs` belongs to the
+Android driver only.
+
 `bash engine/selftest.sh` checks the engine's own logic (rig incidents, outcome
 verdicts, the evidence rule, the ledger, the comparison, the seeded score, the
 history links, the isolation check against a stand-in CLI) in a few seconds,
