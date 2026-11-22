@@ -3,7 +3,8 @@
 Written by the author, from iterations 11–14. Every entry says what happens,
 how it was found, and what it means when you read a result. Line references
 are to the engine in the commit that last changed this page; run counts are
-real sessions against KeepTaste, not tests.
+real sessions against KeepTaste, not tests, except in "The web driver", whose
+one real session ran on the Plant Diary demo.
 
 A reviewer's short version: the engine is good at catching a persona that
 *gave up on work it actually finished*, and unproven at catching the opposite.
@@ -88,7 +89,7 @@ whether the persona doubted the result.
 Until this fix the app was read before the run under the device's own profile
 and after it under the persona's, because the profile went on between the two
 reads. `ui_collect` drops any line it already saw on an earlier screen
-(`engine/lib/device.sh:297`), so whether a repeated heading survives depends on
+(`engine/lib/driver-android.sh:326`), so whether a repeated heading survives depends on
 the layout, which depends on the font scale. Result: a line in `state-new.md`
 that the persona never wrote (`marek-60-sekund`, iteration 12, both runs).
 
@@ -115,9 +116,9 @@ because the example's demo reset taps fixed coordinates.
 
 The device's own values are now kept in a file, `runs/.device-profile-<serial>`,
 while a persona's are on. They are put back after each run, on any exit a
-shell can trap (`device_exit_traps`, `engine/lib/device.sh:179`), and, after a
+shell can trap (`device_exit_traps`, `engine/lib/device.sh:111`), and, after a
 `kill -9` or a host that went down, at the start of the next session before
-anything touches the app (`engine/run.sh:208`). A run never overwrites a file it
+anything touches the app (`engine/run.sh:216`). A run never overwrites a file it
 finds, because what the device shows at that point is a persona's.
 
 The selftest covers the file rule and the traps against a stand-in `adb`,
@@ -133,11 +134,11 @@ and read an empty `state-new.md`.
 
 Two mechanisms produced corrupted text. One is fixed: `adb shell` drained the
 text itself from stdin, so everything after the first line vanished, and a
-persona gave up over "the app cuts my text off" (`device.sh:328-330`, now
+persona gave up over "the app cuts my text off" (`driver-android.sh:382`, now
 `</dev/null` on every call). The other is mitigated, not removed: injected at
 full speed, a loaded emulator drops characters inside a React Native
 `TextInput` while the keyboard composes, so the engine types one word per
-device call with a pause (`device.sh:337-363`) and flags a turn that averages
+device call with a pause (`driver-android.sh:351-389`) and flags a turn that averages
 more than `TYPE_CALL_SECONDS` a call as `slow_typing` (`verify.sh:30`).
 
 Three caveats on that flag. The threshold sits between two observations — ten
@@ -166,6 +167,70 @@ than what the persona did, read it against `state-before.md`.
 
 A run that fails to start leaves no trace in the report. Nothing in a synthesis
 tells you it covers 9 runs rather than 10 — check `summary.json`.
+
+## The web driver
+
+`PLATFORM=web` has run one real session: the Plant Diary demo on 2026-11-22,
+two hand-written personas, 21 turns
+([examples/web-demo/](../examples/web-demo/README.md#cost)). The entries below
+come from that session where they say so, and otherwise from the driver's
+tests and reviews.
+
+### Font scale is a zoom
+
+Android's font scale enlarges text alone. The browser has no such setting, so
+the driver narrows the CSS viewport by the scale (412 px / 1.3 = 317 px) and
+scales the page back up to the same screenshot width. Everything grows, images
+and spacing included, and the page lays out as it would on a narrower screen.
+A finding at a large font scale on the web is a finding at that zoom.
+
+### What the browser shows outside the page is given in words
+
+Message boxes (alert, confirm, prompt) and the native pickers some fields open
+(select lists, date, time, colour) are not on the screenshot. The turn prompt
+describes them, the persona answers with `type`, `enter` or `back`, and the
+action log marks the turn `[rig]`. A picker is set by typing its value in a
+fixed form. In the first real session a persona reported that the date "had
+to be typed in a specific format"; the synthesis threw that out as an
+artifact, and since then the note tells the persona the form is the rig's,
+not the app's. Iframes are not in the persona's hints either.
+
+### The video is of the page the persona started on
+
+One file, of that page: a tab the app opens is not in it, and a profile or
+locale change during the recording ends it (the engine's order avoids that).
+Until 2026-11-22 a phone run's video showed the page shrunk into one corner of
+a grey frame, because the frames come at the CSS viewport's size and are never
+scaled up. Found by looking at the first real session's video; fixed, with a
+test on the frame size.
+
+### Navigation and tabs are handled without telling the persona
+
+Navigation to another origin than `APP_URL`'s (and `WEB_ALLOWED_ORIGINS`) is
+refused, through a link, a redirect or a popup, and the persona is told when a
+link it tapped was blocked. A tab adopted or closed at screenshot time, and a
+late redirect taken back, are not announced: the persona sees only the next
+screen. A tab left on `about:blank` with content written into it is closed at
+the second check. Routing turns off the HTTP cache, and a navigation a service
+worker answers is caught only after it happened.
+
+### What a fresh browser context does and does not carry
+
+Every run starts in a fresh browser context, so the app starts as a fresh
+install. A profile or locale change inside a run carries cookies,
+`localStorage` and IndexedDB over, but not Cache Storage or service-worker
+registrations. `beforeunload` prompts are accepted and permission prompts
+denied. There are no file uploads: the gallery helpers return 1 with a reason.
+A long press does not fire `contextmenu` in headless Chromium. Typing one
+character at a time splits an emoji made of several code points into those
+code points, and the text arrives the same.
+
+### Only macOS has run a session
+
+The web path needs no `sips`, and CI runs the driver's tests and the demo's
+check on ubuntu. The one real session ran on macOS, though. On Linux the
+driver's watchdog and its check that a pid is still its own have been tested
+only by CI, never in a session.
 
 ## The personas
 
@@ -214,7 +279,7 @@ the model on every persona turn. Whether `--bare`, used when
 
 The generator writes each persona's materials, and it can say where they are:
 Kuba's recipe comes as a message "copied to the clipboard". The engine can
-fill the clipboard (`clipboard_set`, `engine/lib/device.sh:63`), but only a
+fill the clipboard (`clipboard_set`, `engine/lib/driver-android.sh:94`), but only a
 config's setup calls it, and the example's normal study does not. In the
 session of 2026-11-20, Kuba's second run tried to paste, found the field
 empty and gave up (`not_met`). On 2026-11-14 he hit the same empty field and
@@ -278,7 +343,7 @@ The config names models by alias: `MODEL_PERSONA=sonnet`,
 (`engine/templates/config.sh:77-79`), and by default the judge and the scorer
 inherit them. The CLI resolves an alias to whatever model it points at that day, and
 the CLI is whichever `claude` is on `PATH`, else the newest copy bundled with
-the desktop app (`engine/lib/common.sh:142`). The session's `summary.json`
+the desktop app (`engine/lib/common.sh:232`). The session's `summary.json`
 records `session`, `app`, `version`, `engine` and `runs`
 (`engine/run.sh:322`): the engine commit, but no model and no CLI version.
 `isolation.md` names the persona alias and the CLI version, and the raw
@@ -291,7 +356,7 @@ sessions months apart may be comparing two models, not two builds.
 
 ### Nothing records whether the isolation check ran
 
-`engine/run.sh --skip-isolation` skips step 2 (`engine/run.sh:85`, `:246`),
+`engine/run.sh --skip-isolation` skips step 2 (`engine/run.sh:87`, `:246`),
 and `summary.json` has no field for it. The engine logs to the terminal only,
 so the one trace of the check is the session's `isolation/` directory. Found
 by reading the code.
@@ -343,8 +408,13 @@ model time and took 14.5 h, because the host's lid was closed for the night and
 stalls. On the demo library the state reads dominate a healthy run — in the
 `sample/` counter-example, setup and the first read took 460 s of a 996 s run.
 
-macOS only for a session (`sips`, and `caffeinate` where present). Video needs
-an emulator.
+The web demo's seeded session of 2026-11-22 cost **$1.02** and took 4 min 44 s:
+$0.35 the two runs (21 turns), $0.57 the synthesis, $0.10 the seeded scoring
+and the isolation probes.
+
+On Android, macOS only for a session (`sips`, and `caffeinate` where present),
+and video needs an emulator. On the web, see
+[Only macOS has run a session](#only-macos-has-run-a-session).
 
 ### Runs are sequential, on one device
 
@@ -358,7 +428,7 @@ time grows linearly with personas × runs: the defaults (`PERSONA_COUNT=5`,
 ### Every model call goes through one vendor's CLI
 
 All model calls go through Anthropic's `claude` CLI, in one wrapper
-(`claude_cli`, `engine/lib/common.sh:161`), and lean on its flags:
+(`claude_cli`, `engine/lib/common.sh:251`), and lean on its flags:
 `--tools ""`, `--setting-sources ""`, `--max-budget-usd`, stream-json in and
 out. The isolation is built from those flags. There is no other provider and
 no API client. The CLI has to be authenticated for a non-interactive process

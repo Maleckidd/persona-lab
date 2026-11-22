@@ -18,7 +18,7 @@ repository root:
 cd engine/web && npm ci && npx playwright install chromium
 ```
 
-No emulator. check.sh runs on macOS and in CI (ubuntu); not yet run in a real session.
+No emulator. check.sh runs on macOS and in CI (ubuntu); the one real session so far ran on macOS (see [Cost](#cost)).
 
 ## Run
 
@@ -118,9 +118,26 @@ generator hints without the defects) for a recall number.
 
 ## Cost
 
-Not measured on this app yet. For scale: one persona run in the seeded Android
-[session](../../sample/seeded/summary.json) cost $0.17-0.66, with the persona
-generator and the synthesis on top.
+Measured once, on 2026-11-22 on macOS. That was the hand-written personas'
+command above, run with `--max-steps 20`, Sonnet as the personas and Opus for
+the synthesis and the scoring. It cost **$1.02** and took 4 min 44 s from
+start to end.
+
+| Part | Cost | Time |
+|---|---|---|
+| Isolation probes | $0.03 | 10 s |
+| Maya, 15 turns | $0.25 | 96 s |
+| George, 6 turns | $0.10 | 53 s |
+| Synthesis | $0.57 | 111 s |
+| Seeded scoring | $0.06 | 11 s |
+
+Both runs ended `verified: met` with `self_report: consistent`, and none was
+tainted. Recall was 3/3: S1 and S3 came up in the reports, and S2 as George's
+wish for a "Water" label next to the drop. The synthesis also found a defect
+nobody planted: Room starts preselected as "Living room", so Maya's office
+cactus was saved in the wrong room. This is one session, so read it as an
+example, not as a rate. With no `--max-steps`, generated personas, or more
+runs, the cost grows with the number of turns.
 
 ## What it is not
 

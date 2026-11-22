@@ -6,7 +6,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -279,6 +279,15 @@ test('video: a recording of the page lands in the file given', async () => {
   const r = ok(await phone.call({ cmd: 'video_stop' }));
   assert.equal(r.path, file);
   assert.ok(fs.statSync(file).size > 1000, 'a non-empty video');
+  // The frame is the viewport, not the page shrunk into a corner of a bigger
+  // grey video (frames are never scaled up). Needs ffprobe; CI may lack it.
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { encoding: 'utf8' });
+  if (probe.error) return;
+  const vw = await evalIn(phone, 'innerWidth');
+  const vh = await evalIn(phone, 'innerHeight');
+  const even = (n) => n - (n % 2);
+  assert.equal(probe.stdout.trim(), `${even(vw)},${even(vh)}`);
 });
 
 test('scroll: a touch drag moves the page, down and back up', async () => {

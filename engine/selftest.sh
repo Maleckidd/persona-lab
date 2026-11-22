@@ -1339,6 +1339,10 @@ check "web notes: a file chooser" "$(web_notes '{"ok":true,"dialog":null,"picker
   "A file chooser would open here; the test rig cannot pick files [rig]."
 check "web notes: a date picker says how to type the date" \
   "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"date"}}' | grep -c '{"type": "type"')" "1"
+# A real session: told to type "2026-11-21", the persona reported the date
+# format as fiddly, an artifact the synthesis then had to throw out.
+check "web notes: a date picker says the typed form is the rig's, not the app's" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"date"}}' | grep -c 'is how the test rig sets the picker, NOT something the app asks of you')" "1"
 check "web notes: a date picker's example is the driver's, the fixed one only without it" \
   "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"date","example":"2031-04-09"}}' | grep -c '"text": "2031-04-09"') $(web_notes '{"ok":true,"dialog":null,"picker":{"type":"time","example":"08:05"}}' | grep -c '"text": "08:05"') $(web_notes '{"ok":true,"dialog":null,"picker":{"type":"date"}}' | grep -c '"text": "2026-11-21"')" "1 1 1"
 

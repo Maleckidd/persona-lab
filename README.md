@@ -3,9 +3,9 @@
 [![selftest](https://github.com/Maleckidd/persona-lab/actions/workflows/selftest.yml/badge.svg)](https://github.com/Maleckidd/persona-lab/actions/workflows/selftest.yml)
 
 Usability testing with simulated users: personas fitted to an app's public
-description use the real app on an Android emulator the way a person with their
-needs and temperament would, and the engine checks their reports against what
-the app actually stored.
+description use the real app, on an Android emulator or in a browser, the way
+a person with their needs and temperament would, and the engine checks their
+reports against what the app actually stored.
 
 ![One run: three turns and the engine's verdict](docs/one-run.png)
 
@@ -91,8 +91,11 @@ bash "$PERSONA_LAB_ENGINE/run.sh" persona-lab/config --count 1 --runs 1   # smok
 …or `/persona-test [options]` in Claude Code: copy
 `integrations/claude-code/persona-test.md` to the app's `.claude/commands/`.
 
-Needs macOS, `adb` with an emulator, `jq`, `perl`, `python3`, `ffmpeg`, and the
-`claude` CLI authenticated for non-interactive use. A full session on the
+For an Android app it needs macOS, `adb` with an emulator, `jq`, `perl`,
+`python3`, `ffmpeg`, and the `claude` CLI authenticated for non-interactive
+use; for a web app, node, curl and Playwright's Chromium instead of `adb`, the
+emulator and `python3`
+([requirements](docs/how-it-works.md#requirements)). A full session on the
 example app cost $6.61, and $6.68 the second time with the personas reused;
 each needed about 2 h of runs, and the wall clock was 14.5 h and 3 h
 ([why](docs/limitations.md#cost-time-and-platform)). A smoke run has
@@ -102,8 +105,8 @@ and the persona generator and the synthesis come on top.
 
 To try it without an app of your own, [examples/web-demo/](examples/web-demo/README.md)
 is a small web app with a ready `PLATFORM=web` config that runs in this
-repository. Instead of an emulator, it needs node, curl and the Playwright
-install.
+repository. Its seeded session with the two hand-written personas cost $1.02
+and took under 5 minutes.
 
 `bash engine/selftest.sh` checks the engine's own logic — rig incidents,
 outcome verdicts, the evidence rule, the ledger, the comparison, the seeded

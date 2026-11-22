@@ -293,7 +293,7 @@ screen_notes() {
         ({date: ["A date picker", "2026-11-21"], time: ["A time picker", "14:30"],
           "datetime-local": ["A date and time picker", "2026-11-21T14:30"], month: ["A month picker", "2026-11"],
           week: ["A week picker", "2026-W47"], color: ["A colour picker", "#336699"]}[.type] // ["A picker", "the value"]) as $p |
-        "\($p[0]) is open (the browser shows it outside the page, so it is not on the screenshot). To set it, type the value the way this example is written: {\"type\": \"type\", \"text\": \"\(.example // $p[1])\"}; {\"type\": \"back\"} closes it."
+        "\($p[0]) is open (the browser shows it outside the page, so it is not on the screenshot). To set it, type the value the way this example is written: {\"type\": \"type\", \"text\": \"\(.example // $p[1])\"}; {\"type\": \"back\"} closes it. Typing it in this form is how the test rig sets the picker, NOT something the app asks of you: on your own device you would pick it in the picker, so do not count the format against the app."
       end)' <<<"$r"
 }
 

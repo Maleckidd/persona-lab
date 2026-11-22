@@ -24,7 +24,8 @@ import { parseArgs } from 'node:util';
 import { normalizeText, formatHints, formatNodesTsv, shotToCss, profileViewport, navAllowed, pickOption, pngSize } from './lib/format.mjs';
 import { collectUnits, pickerAt, focusedValue, pickerExample } from './lib/collect.mjs';
 
-const log = (msg) => process.stderr.write(`[web-driver ${new Date().toISOString().slice(11, 19)}] ${msg}\n`);
+// Local time, like the engine's own log lines.
+const log = (msg) => process.stderr.write(`[web-driver ${new Date().toTimeString().slice(0, 8)}] ${msg}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- arguments ------------------------------------------------------------------
@@ -726,10 +727,13 @@ async function nodes() {
 async function videoStart(q) {
   const page = needPage();
   await stopVideo();
+  // The frames come at the CSS viewport's size and are never scaled up, so a
+  // bigger video would show the page in one corner on a grey field. The
+  // video is the viewport (even sides, for the encoder); video_compact scales
+  // the mp4 to the screenshot width.
   const vp = page.viewportSize();
-  const w = S.lastShot ? S.lastShot.w : SHOT_WIDTH;
-  const h = 2 * Math.round((vp.height * w) / vp.width / 2);
-  await page.screencast.start({ path: q.path, size: { width: w, height: h } });
+  const even = (n) => Math.max(2, n - (n % 2));
+  await page.screencast.start({ path: q.path, size: { width: even(vp.width), height: even(vp.height) } });
   S.video = { page, path: q.path };
   return {};
 }
