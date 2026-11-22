@@ -4,15 +4,34 @@
 # driver shares, and the loader that picks a driver.
 #
 # A driver is lib/driver-<platform>.sh. It drives one kind of device (an
-# Android emulator or phone over adb; later a web browser) and defines every
-# function named in DRIVER_FUNCTIONS below. The engine (run.sh,
-# persona-loop.sh) and the config's hooks reach the device only through those
-# functions. One a driver cannot do is still defined, as an explicit stub that
-# logs why and returns 1 — never left missing.
+# Android emulator or phone over adb, or a web browser (Chromium through
+# Playwright)) and defines every function named in DRIVER_FUNCTIONS below. The
+# engine (run.sh, persona-loop.sh) and the config's hooks reach the device only
+# through those functions.
+#
+# Every function is defined; none is missing. One that has no meaning on a
+# platform is an explicit stub:
+#   - an engine-called function is a no-op that returns 0. The engine reads 1
+#     as a failure: device_profile_apply returning 1 skips the run,
+#     device_profile_restore returning 1 warns after every run, and
+#     video_start must never fail a run;
+#   - a hook helper logs why and returns 1, so the hook that needed it fails
+#     where it is called. One that is trivially satisfied (keyboard_hide with
+#     no on-screen keyboard) returns 0.
+#
+# State: only device_check, video_start, video_stop and device_profile_apply
+# run in the session's own shell. perform_action and app_version run inside
+# $(…) and the hooks inside ( … ), so state that must outlive a call lives in
+# the device (or the driver's own process) or in files.
+#
+# Coordinates: "device px" are the device's pixels on Android; on web they are
+# the CSS px of the page as it is right now, and DEV_W/DEV_H are the CSS
+# viewport at the default profile.
 #
 # PLATFORM comes from config.sh (load_config); unset or empty means android.
 # Source after common.sh and load_config (the driver needs the config's
-# settings, e.g. ANDROID_SERIAL, APP_ID, SHOT_WIDTH, UI_HINTS, SETTLE_SECONDS).
+# settings, e.g. ANDROID_SERIAL or APP_URL, APP_ID, SHOT_WIDTH, UI_HINTS,
+# SETTLE_SECONDS).
 
 # Called by the engine:
 #   device_check                 dies when the device is unreachable; sets DEV_W,
@@ -38,10 +57,18 @@
 #   video_start <out.webm>       never fails the run; VIDEO_RECORDING=1 while
 #                                recording
 #   video_stop                   clears VIDEO_RECORDING
+#   device_release               stops what device_check started (a driver
+#                                process); safe at any time, before
+#                                device_check and more than once
+#   screen_notes                 what is on the screen but not on the
+#                                screenshot (a browser message box, a native
+#                                picker), as English lines for the persona;
+#                                nothing when there is none; never developer
+#                                identifiers
 DRIVER_ENGINE_FUNCTIONS="device_check device_name device_profile_recover
   device_profile_apply device_profile_restore app_install app_version
   app_restart app_wait_ready shot_take ui_hints perform_action
-  video_start video_stop"
+  video_start video_stop device_release screen_notes"
 
 # For the config's hooks (reset_app, state_ready, capture_state):
 #   app_stop, app_clear, app_set_locale <bcp47>, app_start
@@ -76,11 +103,13 @@ driver_file() {
 
 # --- shared by every driver --------------------------------------------------
 
-# device_exit_traps — from here on, any exit a shell can trap stops the video
-# and puts the device's own profile back. INT and TERM end the session: with a
-# handler that does not exit, bash would run it and carry on with the next turn.
+# device_exit_traps — from here on, any exit a shell can trap stops the video,
+# puts the device's own profile back and stops what device_check started, in
+# that order. INT and TERM end the session: with a handler that does not exit,
+# bash would run it and carry on with the next turn. Set before device_check,
+# so a driver process it starts is never left behind.
 device_exit_traps() {
-  trap '[ -z "${VIDEO_RECORDING:-}" ] || video_stop; device_profile_restore' EXIT
+  trap '[ -z "${VIDEO_RECORDING:-}" ] || video_stop; device_profile_restore; device_release' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
@@ -109,7 +138,7 @@ video_compact() {
 # --- the driver ----------------------------------------------------------------
 
 if DRIVER_FILE="$(driver_file "${PLATFORM:-android}" 2>&1)"; then
-  # shellcheck source=driver-android.sh
+  # shellcheck source=lib/driver-android.sh
   source "$DRIVER_FILE"
 else
   die "$DRIVER_FILE"

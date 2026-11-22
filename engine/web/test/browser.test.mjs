@@ -1,0 +1,544 @@
+// The web driver against a real Chromium: driver.mjs is started as the shell
+// starts it, on the fixture pages served by serve.mjs, and called over its
+// socket. Needs `npm ci && npx playwright install chromium` in engine/web.
+//
+//   node --test test/browser.test.mjs
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from './serve.mjs';
+import { pngSize } from '../lib/format.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DRIVER = path.join(HERE, '..', 'driver.mjs');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// startDriver({ viewport, appUrl, parent }) — a driver in a fresh 0700
+// directory; resolves once it answers ping.
+async function startDriver({ viewport = 'phone', appUrl, parent = process.pid, shotWidth, typeDelay = 5, extra = [] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-web-test-'));
+  const socket = path.join(dir, 'driver.sock');
+  const width = shotWidth ?? (viewport === 'desktop' ? 1280 : 540);
+  let logText = '';
+  const proc = spawn(
+    process.execPath,
+    [DRIVER, '--socket', socket, '--parent', String(parent), '--app-url', appUrl, '--allowed-origins', '',
+      '--viewport', viewport, '--shot-width', String(width), '--type-delay', String(typeDelay), ...extra],
+    { stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+  proc.stderr.on('data', (c) => (logText += c));
+  const exited = new Promise((r) => proc.on('exit', (code) => r(code)));
+  const d = {
+    dir,
+    socket,
+    proc,
+    exited,
+    log: () => logText,
+    call: (body, timeoutMs = 60000) => call(socket, body, timeoutMs),
+    shotPath: (name) => path.join(dir, name),
+  };
+  for (let i = 0; i < 120; i++) {
+    if (proc.exitCode !== null) throw new Error(`the driver exited at start: ${logText}`);
+    try {
+      const r = await d.call({ cmd: 'ping' }, 2000);
+      if (r.ok) return d;
+    } catch {}
+    await sleep(250);
+  }
+  throw new Error(`the driver never answered: ${logText}`);
+}
+
+function call(socketPath, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const req = http.request(
+      { socketPath, path: '/', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }, timeout: timeoutMs },
+      (res) => {
+        let s = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => (s += c));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(s));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+async function stopDriver(d) {
+  if (!d) return;
+  if (d.proc.exitCode === null) {
+    await d.call({ cmd: 'quit' }, 5000).catch(() => {});
+    await Promise.race([d.exited, sleep(10000)]);
+    if (d.proc.exitCode === null) d.proc.kill('SIGKILL');
+  }
+  fs.rmSync(d.dir, { recursive: true, force: true });
+}
+
+// ok(reply) — the reply's facts, or a failed assertion with its error.
+function ok(r) {
+  assert.equal(r.ok, true, `driver error: ${r.error}`);
+  return r;
+}
+
+const evalIn = async (d, expr) => ok(await d.call({ cmd: 'eval', expr })).value;
+
+// hintBox(d, text, mode) — the screenshot-px box of the hint line for text.
+async function hintBox(d, text, mode = 'text') {
+  const { lines } = ok(await d.call({ cmd: 'hints', mode, persona: true }));
+  const line = lines.find((l) => l.startsWith(`- "${text}"`));
+  assert.ok(line, `no hint for "${text}" in:\n${lines.join('\n')}`);
+  const m = line.match(/@ \[(\d+),(\d+) - (\d+),(\d+)\]$/);
+  return { x1: +m[1], y1: +m[2], x2: +m[3], y2: +m[4], cx: Math.round((+m[1] + +m[3]) / 2), cy: Math.round((+m[2] + +m[4]) / 2) };
+}
+
+async function tapText(d, text) {
+  const b = await hintBox(d, text);
+  return ok(await d.call({ cmd: 'act', type: 'tap', x: b.cx, y: b.cy, persona: true }));
+}
+
+async function fresh(d) {
+  ok(await d.call({ cmd: 'context_new' }));
+  ok(await d.call({ cmd: 'start' }));
+  assert.equal(ok(await d.call({ cmd: 'ready', timeout_s: 10 })).ready, true);
+  ok(await d.call({ cmd: 'shot', path: d.shotPath('first.png'), persona: true }));
+}
+
+let srv;
+let APP;
+let phone;
+
+before(async () => {
+  srv = await serve();
+  APP = `http://127.0.0.1:${srv.port}/`;
+  phone = await startDriver({ appUrl: APP });
+});
+
+after(async () => {
+  await stopDriver(phone);
+  await srv.close();
+});
+
+test('device: a phone is 412x839 CSS px, and the screenshot is 540 px wide at any font scale', async () => {
+  const dev = ok(await phone.call({ cmd: 'device' }));
+  assert.deepEqual([dev.css_w, dev.css_h, dev.shot_w, dev.name], [412, 839, 540, 'Pixel 7']);
+  await fresh(phone);
+  const r = ok(await phone.call({ cmd: 'shot', path: phone.shotPath('s1.png'), persona: true }));
+  assert.deepEqual(pngSize(fs.readFileSync(phone.shotPath('s1.png'))), { width: 540, height: dev.shot_h });
+  assert.deepEqual([r.w, r.h, r.reused], [540, dev.shot_h, false]);
+  ok(await phone.call({ cmd: 'profile', font_scale: 1.3, dark: false }));
+  ok(await phone.call({ cmd: 'shot', path: phone.shotPath('s13.png'), persona: true }));
+  assert.equal(pngSize(fs.readFileSync(phone.shotPath('s13.png'))).width, 540);
+  ok(await phone.call({ cmd: 'profile', font_scale: 1.0, dark: false }));
+});
+
+test('hints: visible text in screenshot px, no developer identifiers, nothing hidden or below the fold', async () => {
+  await fresh(phone);
+  const text = ok(await phone.call({ cmd: 'hints', mode: 'text', persona: true })).lines;
+  const all = text.join('\n');
+  const save = await hintBox(phone, 'Save note');
+  assert.ok(save.x2 > save.x1 && save.y2 > save.y1 && save.x2 <= 540, all);
+  for (const s of ['dev-save-id', 'dev-save-class', 'dev-save-testid', 'dev-save-title', 'dev-page-title', 'Hidden text', 'Invisible text', 'Transparent text', 'Covered text', 'Below the fold', 'etykieta']) {
+    assert.ok(!all.includes(s), `"${s}" must not be in the hints:\n${all}`);
+  }
+  assert.ok(all.includes('"Prefilled value"'), all);
+  assert.ok(all.includes('"Search notes"'), all);
+  const full = ok(await phone.call({ cmd: 'hints', mode: 'full', persona: true })).lines.join('\n');
+  assert.match(full, /^- \(etykieta dostępności: "Close menu"\) @ \[\d+,\d+ - \d+,\d+\]$/m);
+  assert.deepEqual(ok(await phone.call({ cmd: 'hints', mode: 'none', persona: true })).lines, []);
+});
+
+test('hints: an SVG icon\'s title, description, style, script and metadata never reach the hints or ui_nodes', async () => {
+  await fresh(phone);
+  const text = ok(await phone.call({ cmd: 'hints', mode: 'text', persona: true })).lines.join('\n');
+  const full = ok(await phone.call({ cmd: 'hints', mode: 'full', persona: true })).lines.join('\n');
+  const { tsv } = ok(await phone.call({ cmd: 'nodes' }));
+  for (const [name, out] of [['text hints', text], ['full hints', full], ['ui_nodes', tsv]]) {
+    for (const s of ['svg-title-dev', 'svg-desc-dev', 'svg-meta-dev', 'svg-script-dev', 'cls-dev', 'fill:']) {
+      assert.ok(!out.includes(s), `"${s}" must not be in the ${name}:\n${out}`);
+    }
+  }
+  // An SVG's own <text> is visible text.
+  assert.match(text, /^- "Go" @ /m);
+  assert.match(text, /^- "Star" @ /m);
+});
+
+test('tap: at the centre of a hint box it hits the button', async () => {
+  await fresh(phone);
+  const r = await tapText(phone, 'Save note');
+  assert.equal(r.dialog, undefined);
+  assert.equal(await evalIn(phone, "document.getElementById('status').textContent"), 'Saved');
+});
+
+test('type: every character arrives as given', async () => {
+  await fresh(phone);
+  await evalIn(phone, "document.getElementById('note').focus()");
+  const t = 'Zażółć gęślą jaźń „cytat” — 😀';
+  ok(await phone.call({ cmd: 'act', type: 'type', text: t, persona: true }));
+  assert.equal(await evalIn(phone, "document.getElementById('note').value"), t);
+});
+
+test('back: a link and back again, and nowhere to go from the first page', async () => {
+  await fresh(phone);
+  await tapText(phone, 'Go to page two');
+  await sleep(500);
+  assert.match(await evalIn(phone, 'location.pathname'), /page2\.html$/);
+  const b = ok(await phone.call({ cmd: 'act', type: 'back', persona: true }));
+  assert.equal(b.history, undefined);
+  await sleep(500);
+  assert.equal(await evalIn(phone, 'location.pathname'), '/');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'back', persona: true })).history, false);
+});
+
+test('message boxes: confirm, prompt and alert are told in notes and answered with enter and back', async () => {
+  await fresh(phone);
+  const box = await hintBox(phone, 'Delete note');
+  const t0 = Date.now();
+  const r = ok(await phone.call({ cmd: 'act', type: 'tap', x: box.cx, y: box.cy, persona: true }));
+  assert.ok(Date.now() - t0 < 2500, `the tap took ${Date.now() - t0} ms`);
+  assert.deepEqual(r.dialog, { type: 'confirm', message: 'Delete this note?', default: '' });
+  assert.deepEqual(ok(await phone.call({ cmd: 'notes', persona: true })).dialog, { type: 'confirm', message: 'Delete this note?', default: '' });
+  const s = ok(await phone.call({ cmd: 'shot', path: phone.shotPath('dialog.png'), persona: true }));
+  assert.ok(pngSize(fs.readFileSync(phone.shotPath('dialog.png'))), 'a PNG while the box is open');
+  assert.equal(s.w, 540);
+  assert.deepEqual(ok(await phone.call({ cmd: 'hints', mode: 'text', persona: true })).lines, []);
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'tap', x: 10, y: 10, persona: true })).refused, 'dialog');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'enter', persona: true })).answered, 'accepted');
+  assert.equal(await evalIn(phone, "document.getElementById('answer').textContent"), 'confirmed');
+  assert.equal(ok(await phone.call({ cmd: 'notes', persona: true })).dialog, null);
+
+  ok(await phone.call({ cmd: 'act', type: 'tap', x: box.cx, y: box.cy, persona: true }));
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'back', persona: true })).answered, 'dismissed');
+  assert.equal(await evalIn(phone, "document.getElementById('answer').textContent"), 'cancelled');
+
+  const ask = await hintBox(phone, 'Ask name');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'tap', x: ask.cx, y: ask.cy, persona: true })).dialog.default, 'Ala Kowalska');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: 'Ala', persona: true })).prompt_text, true);
+  assert.equal(ok(await phone.call({ cmd: 'notes', persona: true })).dialog.default, 'Ala');
+  ok(await phone.call({ cmd: 'act', type: 'enter', persona: true }));
+  assert.equal(await evalIn(phone, "document.getElementById('answer').textContent"), 'prompt: Ala');
+
+  const al = await hintBox(phone, 'Show alert');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'tap', x: al.cx, y: al.cy, persona: true })).dialog.type, 'alert');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'enter', persona: true })).answered, 'accepted');
+  assert.equal(await evalIn(phone, "document.getElementById('answer').textContent"), 'alerted');
+});
+
+test('storage: localStorage survives a restart and a profile change, and a new context wipes it', async () => {
+  await fresh(phone);
+  await tapText(phone, 'Count up');
+  await tapText(phone, 'Count up');
+  assert.equal(await evalIn(phone, "localStorage.getItem('n')"), '2');
+  ok(await phone.call({ cmd: 'pages_close' }));
+  ok(await phone.call({ cmd: 'start' }));
+  assert.equal(await evalIn(phone, "localStorage.getItem('n')"), '2');
+  ok(await phone.call({ cmd: 'profile', font_scale: 1.3, dark: true }));
+  ok(await phone.call({ cmd: 'pages_close' }));
+  ok(await phone.call({ cmd: 'start' }));
+  assert.equal(await evalIn(phone, "document.getElementById('count').textContent"), 'count: 2');
+  ok(await phone.call({ cmd: 'profile', font_scale: 1.0, dark: false }));
+  ok(await phone.call({ cmd: 'context_new' }));
+  ok(await phone.call({ cmd: 'start' }));
+  assert.equal(await evalIn(phone, "document.getElementById('count').textContent"), 'count: 0');
+});
+
+test('profile: dark mode and the font scale as a zoom that reflows', async () => {
+  await fresh(phone);
+  ok(await phone.call({ cmd: 'profile', font_scale: 1.3, dark: true }));
+  ok(await phone.call({ cmd: 'start' }));
+  assert.equal(await evalIn(phone, "document.getElementById('theme').textContent"), 'theme: dark');
+  assert.equal(await evalIn(phone, 'innerWidth'), 317);
+  assert.equal(await evalIn(phone, "document.getElementById('width').textContent"), 'narrow');
+  ok(await phone.call({ cmd: 'profile', font_scale: 1.0, dark: false }));
+  ok(await phone.call({ cmd: 'start' }));
+  assert.equal(await evalIn(phone, "document.getElementById('theme').textContent"), 'theme: light');
+  assert.equal(await evalIn(phone, 'innerWidth'), 412);
+  assert.equal(await evalIn(phone, "document.getElementById('width').textContent"), 'wide');
+});
+
+test('video: a recording of the page lands in the file given', async () => {
+  await fresh(phone);
+  const file = phone.shotPath('video.webm');
+  ok(await phone.call({ cmd: 'video_start', path: file }));
+  await tapText(phone, 'Save note');
+  ok(await phone.call({ cmd: 'act', type: 'scroll', direction: 'down', persona: true }));
+  await sleep(800);
+  const r = ok(await phone.call({ cmd: 'video_stop' }));
+  assert.equal(r.path, file);
+  assert.ok(fs.statSync(file).size > 1000, 'a non-empty video');
+});
+
+test('scroll: a touch drag moves the page, down and back up', async () => {
+  await fresh(phone);
+  ok(await phone.call({ cmd: 'act', type: 'scroll', direction: 'down', persona: true }));
+  await sleep(600);
+  const y = await evalIn(phone, 'scrollY');
+  assert.ok(y > 100, `scrollY ${y}`);
+  ok(await phone.call({ cmd: 'act', type: 'scroll', direction: 'up', persona: true }));
+  await sleep(600);
+  assert.ok((await evalIn(phone, 'scrollY')) < y);
+});
+
+test('tabs: a link that opens a tab makes it the active page, and back closes it', async () => {
+  await fresh(phone);
+  const r = await tapText(phone, 'Open help in a tab');
+  assert.equal(r.popup, 'opened');
+  assert.match(await evalIn(phone, 'location.pathname'), /page2\.html$/);
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'back', persona: true })).popup, 'closed');
+  assert.equal(await evalIn(phone, 'location.pathname'), '/');
+});
+
+test('tabs: a tab opened blank whose address is set a moment later becomes the active page', async () => {
+  await fresh(phone);
+  // Seen at the next action: its reply says the tab opened.
+  const r = await tapText(phone, 'Open report');
+  assert.equal(r.popup, undefined, 'still blank when the tap returns');
+  await sleep(1300);
+  const n = ok(await phone.call({ cmd: 'act', type: 'scroll', direction: 'down', persona: true }));
+  assert.equal(n.popup, 'opened', JSON.stringify(n));
+  assert.match(await evalIn(phone, 'location.pathname'), /page2\.html$/);
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'back', persona: true })).popup, 'closed');
+  assert.equal(await evalIn(phone, 'location.pathname'), '/');
+  // Seen at the next screenshot: the persona sees the tab.
+  await evalIn(phone, 'scrollTo(0, 0)');
+  await tapText(phone, 'Open report');
+  await sleep(1300);
+  ok(await phone.call({ cmd: 'shot', path: phone.shotPath('late-tab.png'), persona: true }));
+  assert.match(await evalIn(phone, 'location.pathname'), /page2\.html$/);
+  ok(await phone.call({ cmd: 'act', type: 'back', persona: true }));
+});
+
+test('navigation: a link out of the app is refused and the page stays', async () => {
+  await fresh(phone);
+  await evalIn(phone, "document.getElementById('status').textContent = 'still here'");
+  const r = await tapText(phone, 'External site');
+  assert.equal(r.blocked, true);
+  assert.equal(r.popup, undefined);
+  assert.equal(await evalIn(phone, "document.getElementById('status').textContent"), 'still here');
+  assert.equal(await evalIn(phone, 'location.origin'), APP.replace(/\/$/, ''));
+  assert.ok(!JSON.stringify(r).includes('example.com'), 'no URL in a reply');
+  const g = await phone.call({ cmd: 'goto', url: 'https://example.com/' });
+  assert.equal(g.ok, false);
+});
+
+test('navigation: a same-origin link that redirects out of the app is refused, and the page comes back', async () => {
+  const other = await serve();
+  try {
+    await fresh(phone);
+    const away = `http://127.0.0.1:${other.port}/page2.html`;
+    await evalIn(phone, `document.getElementById('to-redir').href = '/redirect?to=' + encodeURIComponent(${JSON.stringify(away)})`);
+    const r = await tapText(phone, 'Sign in elsewhere');
+    assert.equal(r.blocked, true, JSON.stringify(r));
+    assert.ok(!JSON.stringify(r).includes(String(other.port)), 'no URL in a reply');
+    assert.equal(await evalIn(phone, 'location.origin'), APP.replace(/\/$/, ''));
+    assert.equal(await evalIn(phone, 'location.pathname'), '/');
+    assert.ok((await hintBox(phone, 'Save note')).x2 > 0);
+    // The same through goto, the hooks' way in.
+    const g = await phone.call({ cmd: 'goto', url: `/redirect?to=${encodeURIComponent(away)}` });
+    assert.equal(g.ok, false);
+    assert.equal(await evalIn(phone, 'location.origin'), APP.replace(/\/$/, ''));
+  } finally {
+    await other.close();
+  }
+});
+
+test('select: a list inside a modal dialog leaves the dialog open', async () => {
+  await fresh(phone);
+  await tapText(phone, 'Open form');
+  assert.equal(await evalIn(phone, "document.getElementById('form-dlg').open"), true);
+  const box = await hintBox(phone, 'Small');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'tap', x: box.cx, y: box.cy, persona: true })).picker, 'select');
+  assert.equal(await evalIn(phone, "document.getElementById('form-dlg').open"), true, 'open after the tap');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: 'Large', persona: true })).selected, 'Large');
+  assert.equal(await evalIn(phone, "document.getElementById('form-dlg').open"), true, 'open after the choice');
+  assert.equal(await evalIn(phone, "document.getElementById('size-out').textContent"), 'size: large');
+});
+
+test('type: a message box that opens mid-text stops the typing', async () => {
+  await fresh(phone);
+  await evalIn(phone, "document.getElementById('trap').focus()");
+  const r = ok(await phone.call({ cmd: 'act', type: 'type', text: 'abcdefgh', persona: true }));
+  assert.equal(r.dialog && r.dialog.message, 'Three!');
+  assert.equal(r.typed, 3, 'how much of the text went in before the box');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'enter', persona: true })).answered, 'accepted');
+  await sleep(800);
+  assert.equal(await evalIn(phone, "document.getElementById('trap').value"), 'abc');
+});
+
+test('type: a typing that runs out of time stops, before the next command runs', async () => {
+  const d = await startDriver({ appUrl: APP, typeDelay: 100, extra: ['--type-timeout-ms', '700'] });
+  try {
+    await fresh(d);
+    await evalIn(d, "document.getElementById('note').focus()");
+    const r = await d.call({ cmd: 'act', type: 'type', text: 'x'.repeat(40), persona: true });
+    assert.equal(r.ok, false);
+    const v1 = await evalIn(d, "document.getElementById('note').value");
+    await sleep(1000);
+    const v2 = await evalIn(d, "document.getElementById('note').value");
+    assert.equal(v2, v1, 'nothing typed after the reply');
+    assert.ok(v1.length > 0 && v1.length < 40, `typed ${v1.length}`);
+  } finally {
+    await stopDriver(d);
+  }
+});
+
+test('select: the list is told in notes, and type picks from it', async () => {
+  await fresh(phone);
+  const box = await hintBox(phone, 'Apple');
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'tap', x: box.cx, y: box.cy, persona: true })).picker, 'select');
+  assert.deepEqual(ok(await phone.call({ cmd: 'notes', persona: true })).picker, {
+    type: 'select',
+    options: [
+      { label: 'Apple', selected: true },
+      { label: 'Banana', selected: false },
+      { label: 'Cherry', selected: false },
+    ],
+  });
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: 'Banana', persona: true })).selected, 'Banana');
+  assert.equal(await evalIn(phone, "document.getElementById('fruit-out').textContent"), 'fruit: banana');
+  assert.equal(ok(await phone.call({ cmd: 'notes', persona: true })).picker, null);
+  const again = await hintBox(phone, 'Banana');
+  ok(await phone.call({ cmd: 'act', type: 'tap', x: again.cx, y: again.cy, persona: true }));
+  assert.deepEqual(ok(await phone.call({ cmd: 'act', type: 'type', text: 'Kiwi', persona: true })).options, ['Apple', 'Banana', 'Cherry']);
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'back', persona: true })).closed, 'picker');
+});
+
+test('date: a date field is filled with what is typed', async () => {
+  await fresh(phone);
+  const at = await evalIn(phone, "(() => { const r = document.getElementById('when').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+  const k = 540 / 412;
+  const r = ok(await phone.call({ cmd: 'act', type: 'tap', x: Math.round(at[0] * k), y: Math.round(at[1] * k), persona: true }));
+  assert.equal(r.picker, 'date');
+  assert.deepEqual(ok(await phone.call({ cmd: 'notes', persona: true })).picker, { type: 'date' });
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: '2026-11-21', persona: true })).filled, true);
+  assert.equal(await evalIn(phone, "document.getElementById('when').value"), '2026-11-21');
+});
+
+test('paste: the clipboard set by a hook goes into the focused field', async () => {
+  await fresh(phone);
+  ok(await phone.call({ cmd: 'clipboard', text: 'Kopiuj ąę' }));
+  await tapText(phone, 'Paste here');
+  const r = ok(await phone.call({ cmd: 'act', type: 'paste', persona: true }));
+  assert.equal(r.pasted, undefined);
+  assert.equal(await evalIn(phone, "document.getElementById('paste-here').value"), 'Kopiuj ąę');
+});
+
+test('locale: the page sees the language set', async () => {
+  await fresh(phone);
+  ok(await phone.call({ cmd: 'locale', locale: 'pl-PL' }));
+  ok(await phone.call({ cmd: 'start' }));
+  assert.equal(await evalIn(phone, "document.getElementById('lang').textContent"), 'lang: pl-PL');
+  ok(await phone.call({ cmd: 'locale', locale: '' }));
+});
+
+test('nodes: the hooks get CSS px, labels and the clickable flag', async () => {
+  await fresh(phone);
+  const { tsv } = ok(await phone.call({ cmd: 'nodes' }));
+  const rows = tsv.split('\n').map((l) => l.split('\t'));
+  const save = rows.find((r) => r[5] === 'Save note');
+  assert.ok(save, tsv);
+  assert.equal(save[0], '1');
+  assert.ok(Number(save[3]) <= 412);
+  assert.ok(rows.some((r) => r[6] === 'Close menu' && r[0] === '1'), tsv);
+  assert.ok(!tsv.includes('dev-save'), tsv);
+  const before = await evalIn(phone, "document.getElementById('status').textContent");
+  assert.equal(before, 'Not saved');
+  const cx = Math.round((Number(save[1]) + Number(save[3])) / 2);
+  const cy = Math.round((Number(save[2]) + Number(save[4])) / 2);
+  ok(await phone.call({ cmd: 'tap_css', x: cx, y: cy }));
+  assert.equal(await evalIn(phone, "document.getElementById('status').textContent"), 'Saved');
+});
+
+test('desktop: 1280x720, and a mouse click works', async () => {
+  const d = await startDriver({ viewport: 'desktop', appUrl: APP });
+  try {
+    const dev = ok(await d.call({ cmd: 'device' }));
+    assert.deepEqual([dev.css_w, dev.css_h, dev.shot_w, dev.shot_h, dev.name], [1280, 720, 1280, 720, 'Desktop Chrome']);
+    await fresh(d);
+    await tapText(d, 'Save note');
+    assert.equal(await evalIn(d, "document.getElementById('status').textContent"), 'Saved');
+    ok(await d.call({ cmd: 'act', type: 'scroll', direction: 'down', persona: true }));
+    assert.ok((await evalIn(d, 'scrollY')) > 100);
+  } finally {
+    await stopDriver(d);
+  }
+});
+
+test('lifecycle: the driver stops when its session shell is gone, and on quit', async () => {
+  const shell = spawn('sleep', ['60'], { stdio: 'ignore' });
+  const d = await startDriver({ appUrl: APP, parent: shell.pid });
+  shell.kill('SIGKILL');
+  const t0 = Date.now();
+  const code = await Promise.race([d.exited, sleep(5000).then(() => 'still running')]);
+  assert.notEqual(code, 'still running');
+  assert.ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`);
+  assert.equal(fs.existsSync(d.socket), false);
+  await stopDriver(d);
+
+  // TERM (device_release's fallback, or Ctrl-C's INT) while recording: the
+  // video is finished before the browser goes.
+  const v = await startDriver({ appUrl: APP });
+  await fresh(v);
+  const video = path.join(os.tmpdir(), `pl-web-term-${process.pid}.webm`);
+  ok(await v.call({ cmd: 'video_start', path: video }));
+  await tapText(v, 'Save note');
+  await sleep(1000);
+  v.proc.kill('SIGTERM');
+  assert.notEqual(await Promise.race([v.exited, sleep(10000).then(() => 'still running')]), 'still running');
+  const webm = fs.existsSync(video) ? fs.readFileSync(video) : Buffer.alloc(0);
+  fs.rmSync(video, { force: true });
+  assert.ok(webm.length > 1000, `a webm after TERM (${webm.length} bytes)\n${v.log()}`);
+  assert.equal(webm.readUInt32BE(0), 0x1a45dfa3, 'an EBML (WebM) header');
+  await stopDriver(v);
+
+  const q = await startDriver({ appUrl: APP });
+  ok(await q.call({ cmd: 'quit' }));
+  const code2 = await Promise.race([q.exited, sleep(5000).then(() => 'still running')]);
+  assert.equal(code2, 0);
+  assert.equal(fs.existsSync(q.socket), false);
+  await stopDriver(q);
+});
+
+test('unreachable: probe fails and the app never gets ready', async () => {
+  const dead = await serve();
+  const url = `http://127.0.0.1:${dead.port}/`;
+  await dead.close();
+  const d = await startDriver({ appUrl: url });
+  try {
+    const p = await d.call({ cmd: 'probe' });
+    assert.equal(p.ok, false);
+    ok(await d.call({ cmd: 'context_new' }));
+    await d.call({ cmd: 'start' });
+    assert.equal(ok(await d.call({ cmd: 'ready', timeout_s: 2 })).ready, false);
+    assert.deepEqual(ok(await d.call({ cmd: 'hints', mode: 'text', persona: true })).lines, []);
+  } finally {
+    await stopDriver(d);
+  }
+});
+
+test('protocol: an unknown command and a body that is not JSON', async () => {
+  const r = await phone.call({ cmd: 'fly' });
+  assert.equal(r.ok, false);
+  const bad = await new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: phone.socket, path: '/', method: 'POST' }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end('not json');
+  });
+  assert.equal(bad, 400);
+});

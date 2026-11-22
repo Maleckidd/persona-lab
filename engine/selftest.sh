@@ -6,8 +6,12 @@
 # the device profile's save and restore and the Android preflight (with a
 # stand-in for adb), the driver contract (every lib/driver-*.sh defines every
 # function lib/device.sh lists, PLATFORM picks one, and nothing outside the
-# Android driver talks to adb), and whole persona runs end to end against a
-# stand-in device and model.
+# Android driver talks to adb), the prompts' platform words (the Android
+# prompts byte for byte as they were), the web driver against a stand-in
+# Node driver and curl, and whole persona runs end to end against a stand-in
+# device (Android and web) and model. When node is on PATH it also runs the
+# web driver's Node unit tests, and with engine/web/node_modules/playwright
+# installed its real-browser tests (SELFTEST_SKIP_BROWSER=1 skips those).
 #
 #   bash engine/selftest.sh
 #
@@ -19,7 +23,9 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$DIR/lib/common.sh"
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/persona-selftest.XXXXXX")"
-trap '[ -n "$T" ] && [ -d "$T" ] && rm -rf "$T"' EXIT
+# A stand-in web driver a failed check left running is stopped on the way out.
+trap '[ ! -f "$T/web/node-pids" ] || while read -r p; do kill "$p" 2>/dev/null; done <"$T/web/node-pids"
+  [ -n "$T" ] && [ -d "$T" ] && rm -rf "$T"' EXIT
 
 # What load_config would have set.
 CONFIG_DIR="$T"
@@ -41,6 +47,10 @@ MAX_BUDGET_PER_CALL=1
 EVIDENCE_SECTIONS="Problemy|Problems|Życzenia|Wishes"
 CLAUDE_AUTH_FLAGS=""
 mkdir -p "$HISTORY_DIR" "$RUNS_DIR"
+# The platform's words in the prompts (T_APP_KIND, T_BACK_NOTE, …), which
+# load_config exports last.
+WEB_VIEWPORT=""
+! declare -F platform_terms >/dev/null || platform_terms
 
 # shellcheck source=lib/report.sh
 source "$DIR/lib/report.sh"
@@ -448,10 +458,16 @@ check "profile: TERM in the middle of a run ends the session and restores on exi
 # that sources nothing else, so a function the selftest or device.sh defines
 # cannot stand in for one the driver lacks.
 
-check "driver contract: DRIVER_FUNCTIONS names 25 distinct functions" \
-  "$(printf '%s\n' ${DRIVER_FUNCTIONS:-} | sort -u | grep -c .)" "25"
+check "driver contract: DRIVER_FUNCTIONS names 27 distinct functions" \
+  "$(printf '%s\n' ${DRIVER_FUNCTIONS:-} | sort -u | grep -c .)" "27"
+# device_release stops what device_check started; screen_notes says what is on
+# the screen but not on the screenshot. Both are the engine's to call.
+check "driver contract: the engine calls 16 of them, device_release and screen_notes among them" \
+  "$(printf '%s\n' ${DRIVER_ENGINE_FUNCTIONS:-} | sort -u | grep -c .) $(printf '%s\n' ${DRIVER_ENGINE_FUNCTIONS:-} | grep -cx 'device_release\|screen_notes')" "16 2"
 check "driver contract: there is an Android driver" \
   "$([ -f "$DIR/lib/driver-android.sh" ] && echo yes)" "yes"
+check "driver contract: there is a web driver" \
+  "$([ -f "$DIR/lib/driver-web.sh" ] && echo yes)" "yes"
 for drv in "$DIR"/lib/driver-*.sh; do
   [ -f "$drv" ] || continue
   check "driver contract: $(basename "$drv") defines every contract function" \
@@ -471,9 +487,8 @@ drv_out="$(driver_file "" 2>/dev/null)"
 check "driver_file: an empty platform is refused" "$? [$drv_out]" "1 []"
 drv_out="$(driver_file ../lib/driver-android 2>/dev/null)"
 check "driver_file: a path is not a platform" "$? [$drv_out]" "1 []"
-# Flips in stage 2, when lib/driver-web.sh exists.
-drv_out="$(driver_file web 2>&1 >/dev/null)"
-check "driver_file: web has no driver yet" "$? $(printf '%s\n' "$drv_out" | grep -c 'no driver')" "1 1"
+drv_out="$(driver_file web 2>/dev/null)"
+check "driver_file: web is lib/driver-web.sh" "$? $drv_out" "0 $DIR/lib/driver-web.sh"
 
 # The loader, in a shell of its own as run.sh uses it: an unknown PLATFORM ends
 # the run before anything else happens; none at all means Android.
@@ -488,6 +503,8 @@ check "loader: an empty PLATFORM loads the Android driver" \
   "$(PLATFORM= "$BASH" -c 'source "$1/lib/common.sh"; source "$1/lib/device.sh"; '"$(declare -f loaded_android)"'; loaded_android' _ "$DIR" 2>/dev/null)" "android"
 check "loader: no PLATFORM at all loads the Android driver" \
   "$(env -u PLATFORM "$BASH" -c 'source "$1/lib/common.sh"; source "$1/lib/device.sh"; '"$(declare -f loaded_android)"'; loaded_android' _ "$DIR" 2>/dev/null)" "android"
+check "loader: PLATFORM=web loads the web driver" \
+  "$(PLATFORM=web "$BASH" -c 'source "$1/lib/common.sh"; source "$1/lib/device.sh"; declare -F web_call >/dev/null && ! declare -F adbs >/dev/null && echo web' _ "$DIR" 2>/dev/null)" "web"
 # A script outside the engine that sources device.sh alone, by a relative path,
 # with no common.sh and no PLATFORM, still gets the Android helpers.
 check "loader: device.sh sourced on its own still works" \
@@ -500,7 +517,7 @@ for c in android web; do
   echo 'A notes app.' >"$T/lc/$c/brief.md"
   printf '%s\n' 'APP_ID=com.example.fake' "APP_REPO=\"$T/lc\"" >"$T/lc/$c/config.sh"
 done
-echo 'PLATFORM=web' >>"$T/lc/web/config.sh"
+printf '%s\n' 'PLATFORM=web' 'APP_URL=http://127.0.0.1:8123/' >>"$T/lc/web/config.sh"
 check "load_config: no PLATFORM in config.sh is android, whatever the environment says" \
   "$( (export PLATFORM=x86 ANDROID_SERIAL=emulator-5554; load_config "$T/lc/android"; echo "$PLATFORM") 2>/dev/null)" "android"
 drv_out="$( (unset ANDROID_SERIAL PLATFORM; load_config "$T/lc/android"; echo survived) 2>"$T/lc/err")"
@@ -508,6 +525,144 @@ check "load_config: Android without ANDROID_SERIAL dies" \
   "[$drv_out] $(grep -c 'config.sh must set ANDROID_SERIAL' "$T/lc/err")" "[] 1"
 check "load_config: web needs no ANDROID_SERIAL" \
   "$( (unset ANDROID_SERIAL PLATFORM; load_config "$T/lc/web"; echo "survived $PLATFORM") 2>/dev/null)" "survived web"
+
+# The web keys. APP_URL is required on web, http or https only; WEB_VIEWPORT
+# is phone (the default) or desktop; SHOT_WIDTH defaults to 1280 on a desktop
+# viewport and to 540 everywhere else, and a value in config.sh wins.
+# lc_web <name> [config-line]... — a web config with APP_URL, plus the lines given.
+lc_web() {
+  local d="$T/lc/$1"
+  shift
+  mkdir -p "$d"
+  echo 'A notes app.' >"$d/brief.md"
+  printf '%s\n' 'APP_ID=com.example.fake' "APP_REPO=\"$T/lc\"" 'PLATFORM=web' 'APP_URL=http://127.0.0.1:8123/' "$@" >"$d/config.sh"
+}
+# lc_load <name> <snippet> — load_config in a subshell with none of the web keys
+# set, then runs the snippet; stderr goes to $T/lc/err.
+lc_load() {
+  (
+    unset PLATFORM APP_NAME APP_URL SHOT_WIDTH WEB_VIEWPORT WEB_ALLOWED_ORIGINS WEB_HEADED \
+      WEB_TYPE_DELAY_MS WEB_START_TIMEOUT APP_VERSION_CMD
+    load_config "$T/lc/$1"
+    eval "$2"
+  ) 2>"$T/lc/err"
+}
+lc_web web-nourl 'unset APP_URL'
+check "load_config: web without APP_URL dies" \
+  "[$(lc_load web-nourl 'echo survived')] $(grep -c 'config.sh must set APP_URL' "$T/lc/err")" "[] 1"
+lc_web web-ftp 'APP_URL=ftp://127.0.0.1/'
+check "load_config: an APP_URL that is not http or https dies" \
+  "[$(lc_load web-ftp 'echo survived')] $(grep -c 'APP_URL' "$T/lc/err")" "[] 1"
+lc_web web-https 'APP_URL=https://staging.example.org/app/'
+check "load_config: an https APP_URL is fine" "$(lc_load web-https 'printf %s "$APP_URL"')" "https://staging.example.org/app/"
+check "load_config: the web defaults" \
+  "$(lc_load web 'printf "%s|" "${WEB_VIEWPORT-unset}" "${WEB_ALLOWED_ORIGINS-unset}" "${WEB_HEADED-unset}" "${WEB_TYPE_DELAY_MS-unset}" "${WEB_START_TIMEOUT-unset}" "${APP_VERSION_CMD-unset}" "$SHOT_WIDTH" "$APP_NAME"')" \
+  "phone||0|60|60||540|com.example.fake|"
+lc_web web-desktop 'WEB_VIEWPORT=desktop'
+check "load_config: a desktop viewport takes 1280 px wide screenshots" "$(lc_load web-desktop 'printf %s "$SHOT_WIDTH"')" "1280"
+lc_web web-desktop-900 'WEB_VIEWPORT=desktop' 'SHOT_WIDTH=900'
+lc_web web-phone-600 'WEB_VIEWPORT=phone' 'SHOT_WIDTH=600'
+check "load_config: SHOT_WIDTH in config.sh wins, on desktop and on phone" \
+  "$(lc_load web-desktop-900 'printf %s "$SHOT_WIDTH"') $(lc_load web-phone-600 'printf %s "$SHOT_WIDTH"')" "900 600"
+check "load_config: Android still takes 540 px wide screenshots" \
+  "$(lc_load android 'printf %s "$SHOT_WIDTH"')" "540"
+lc_web web-tablet 'WEB_VIEWPORT=tablet'
+check "load_config: a WEB_VIEWPORT that is neither phone nor desktop dies, and says which" \
+  "[$(lc_load web-tablet 'echo survived')] $(grep 'WEB_VIEWPORT' "$T/lc/err" | grep -c tablet)" "[] 1"
+
+# platform_terms, called last in load_config, exports the platform's words, so
+# every render (and verify-isolation.sh, and --synthesize-only) has them.
+# Read by a child process, so only exported words count.
+words='"$BASH" -c '"'"'printf "%s|%s" "$T_APP_KIND" "$T_BACK_NOTE"'"'"
+check "load_config: the platform's words are exported, for Android and for web" \
+  "$(lc_load android "$words") / $(lc_load web "$words")" \
+  "mobile app|(the phone's system Back) / web app|(the browser's Back)"
+
+# --- the prompts' platform words ---------------------------------------------------------------------
+#
+# The prompts name the platform through T_* words (platform_terms). Rendered
+# for Android with these fixed content values, they are byte for byte what the
+# templates gave before the web driver came: the cksums below are those of
+# persona.md, generator.md, judge.md, synthesis.md and persona_actions '{}' at
+# commit 64d608b.
+prompt_dummies() {
+  export T_PERSONA='- **name**: Ola, 30' T_BRIEF='A notes app. Write a note, find it again.' \
+    T_STATE='You have just installed the app.' T_DOSSIER='(dossier)' T_ACTIONS='- {"type": "done", "reason": "..."}' \
+    T_LANG=en T_MAX_STEPS=12 T_SHOT_W=540 T_SHOT_H=1200 \
+    T_COUNT=3 T_LANGUAGES='en, pl' T_STATES='- fresh: a fresh install' T_OVERRIDES='(no overrides)' \
+    T_RUN_DIR='qa/sessions/20260101-000000' T_RUN_LIST='p1/run-1' T_RUN_ID='20260101-000000' \
+    T_CALIBRATION='(calibration)' T_CALIBRATION_SECTION='(calibration section)' T_FOCUS='(focus)' \
+    T_LEDGER='(the ledger is empty)' T_BRIEF_PATH='qa/brief.md'
+}
+# rendered <config-name> <prompt-name> | rendered <config-name> actions <persona-json>
+rendered() {
+  (
+    unset PLATFORM SHOT_WIDTH WEB_VIEWPORT
+    ANDROID_SERIAL=emulator-5554
+    load_config "$T/lc/$1" >/dev/null 2>&1 || exit 1
+    prompt_dummies
+    if [ "$2" = actions ]; then persona_actions "$3"; else render_template "$PROMPTS_DIR/$2.md"; fi
+  )
+}
+sum_of() { cksum | awk '{ print $1, $2 }'; }
+for p in "persona 1052723207 3428" "generator 1036968619 3304" "judge 1691676542 2949" "synthesis 2302677489 8062"; do
+  read -r pname psum psize <<<"$p"
+  check "prompts: $pname.md rendered for Android is byte for byte what it was" "$(rendered android "$pname" | sum_of)" "$psum $psize"
+done
+check "prompts: the Android action list is byte for byte what it was" "$(rendered android actions '{}' | sum_of)" "3046185557 627"
+
+for pname in persona generator judge synthesis; do
+  rendered web "$pname" >"$T/lc/phone-$pname.md"
+  rendered web-desktop "$pname" >"$T/lc/desktop-$pname.md"
+done
+check "prompts: rendered for web, no Android wording, no store listing, no ASCII-keyboard rule and no key left" \
+  "$(cat "$T"/lc/phone-*.md "$T"/lc/desktop-*.md | grep -ciE 'android|store.listing|ze sklepu|diacritics \(ą|\{\{') $(for f in "$T"/lc/phone-*.md "$T"/lc/desktop-*.md; do [ -s "$f" ] && printf x; done)" \
+  "0 xxxxxxxx"
+check "prompts: persona.md on a web phone, the opening line" "$(sed -n 1p "$T/lc/phone-persona.md")" \
+  "You are taking part in a usability study of a web app. You are NOT an assistant and NOT a tester: you are the person described below, using the app in the web browser on your own phone, for your own reasons. Stay in character the whole time."
+check "prompts: persona.md on web, what the person read" "$(sed -n '9p;11p;13p' "$T/lc/phone-persona.md" | tr '\n' '|')" \
+  "Only what was in the description you read before opening it:|<app-description>|</app-description>|"
+check "prompts: persona.md on a web phone, how the session works" "$(sed -n 23p "$T/lc/phone-persona.md")" \
+  "You see your phone screen one screenshot at a time. Each turn you look at the screen and decide on ONE thing to do with your fingers or the keyboard. Someone else performs it on the phone exactly as you describe and shows you the next screen."
+check "prompts: persona.md on web, the keyboard, the browser's own boxes and the rig's limits" \
+  "$(sed -n '27,29p' "$T/lc/phone-persona.md")" \
+  '- Typing goes through a test keyboard that types every character as given, diacritics included. There is no on-screen keyboard on the test screen, so a field you type into is not covered by one. To put in what you have copied, use the "paste" action.
+- Some things the browser shows outside the page are not on the screenshot: a message box (alert, confirmation, a question with a field) and the lists or date pickers some form fields open. When one is open you are told in words what it says and how to answer it. That is the test rig, NOT the app: do not report that it is missing from the screenshot.
+- The test rig cannot switch to other apps, take photos, upload files, or open links that lead outside the app (you are told when a link does). There is no address bar. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
+check "prompts: persona.md on a desktop viewport, the computer's words" \
+  "$(sed -n 1p "$T/lc/desktop-persona.md" | grep -c 'using the app in the web browser on your own computer, for') $(sed -n 23p "$T/lc/desktop-persona.md")" \
+  "1 You see your browser window one screenshot at a time. Each turn you look at the screen and decide on ONE thing to do with the mouse or the keyboard. Someone else performs it on the computer exactly as you describe and shows you the next screen."
+check "prompts: generator.md on web" \
+  "$(sed -n 1p "$T/lc/phone-generator.md")|$(sed -n 7p "$T/lc/phone-generator.md" | grep -c 'Remember the test can only type and paste, not take photos, upload files or switch apps.$')|$(sed -n '26p;28p;30p' "$T/lc/phone-generator.md" | tr '\n' ' ')" \
+  "You design personas for a usability study of a web app. You only know the app's public description — exactly what a user knows before opening it. You do not know, and must not guess, how the app is built or what its screens look like.|1|The description: <app-description> </app-description> "
+check "prompts: generator.md, the device the person uses" \
+  "$(grep -c 'where and how they use the phone (' "$T/lc/phone-generator.md") $(grep -c 'where and how they use the computer (' "$T/lc/desktop-generator.md")" "1 1"
+check "prompts: judge.md on web" \
+  "$(sed -n 1p "$T/lc/phone-judge.md" | grep -c '^You check the result of one session of a usability study of a web app\. ')|$(sed -n 14p "$T/lc/phone-judge.md")" \
+  "1|- The test rig types every character as given, diacritics included."
+check "prompts: synthesis.md on web, where the personas ran" "$(sed -n 1p "$T/lc/phone-synthesis.md")" \
+  "You are the synthesis step of a persona-based usability study of the app in this repository. Simulated users (personas) used the real app in a Chromium browser driven by Playwright, seeing only the screen and the public description — they had no access to this code. You DO have the repository (read-only: Read, Grep, Glob) and should use it."
+ends_with() { case "$1" in *"$2") echo yes ;; *) echo no ;; esac; }
+check "prompts: synthesis.md on web, a [rig] turn is an artifact" \
+  "$(ends_with "$(sed -n 20p "$T/lc/phone-synthesis.md")" ' under "Obserwacje o przebiegach". A turn whose action ends with "[rig]" hit what this rig cannot show (a list or date picker the browser opens outside the page): a problem that rests only on it is an artifact; list it there too.')" "yes"
+check "prompts: synthesis.md on web, the description's promises" \
+  "$(sed -n 21p "$T/lc/phone-synthesis.md" | grep -c '^8\. APP DESCRIPTION\. qa/brief\.md is the text the personas read before opening it\. For each concrete promise')|$(sed -n 45p "$T/lc/phone-synthesis.md")" \
+  "1|## Obietnice opisu aplikacji"
+check "prompts: on web the persona is offered paste, and the browser's Back" \
+  "$(rendered web actions '{}')" \
+  '- {"type": "tap", "x": 120, "y": 560}
+- {"type": "long_press", "x": 120, "y": 560}
+- {"type": "swipe", "x1": 270, "y1": 900, "x2": 270, "y2": 300}
+- {"type": "scroll", "direction": "down"}   (or "up")
+- {"type": "type", "text": "text to type into the field that has focus"}
+- {"type": "paste"}    (paste what you have copied into the field that has focus)
+- {"type": "back"}     (the browser'"'"'s Back)
+- {"type": "enter"}    (Enter on the keyboard)
+- {"type": "wait"}     (wait for the screen to change)
+- {"type": "done", "reason": "..."}     (you have dealt with all your needs, successfully or not, and stop using the app)
+- {"type": "give_up", "reason": "..."}  (you have had enough and close the app)'
+check "prompts: on web, avoided gestures are still not offered" \
+  "$(rendered web actions '{"avoids":["long_press","swipe"]}' | grep -c 'long_press\|"swipe"') $(rendered web actions '{"avoids":["long_press","swipe"]}' | grep -c '"paste"')" "0 1"
 
 # --- the Android preflight, against the stand-in adb --------------------------------------------------
 #
@@ -558,6 +713,24 @@ dev_set 1.0 no
 (on_fake; device_profile_recover) 2>/dev/null
 check "preflight: with nothing left behind, the recovery makes no device call" \
   "$? $(wc -l <"$T/dev/calls" | tr -d ' ')" "0 0"
+
+# What the web driver needs and Android does not: nothing to stop, and nothing
+# on the screen that the screenshot lacks. Neither makes a device call.
+dev_set 1.0 no
+drv_out="$( (on_fake; device_release; r1=$?; n="$(screen_notes)"; echo "$r1 $? [$n]") 2>&1)"
+check "driver contract: on Android, device_release and screen_notes do nothing and touch no device" \
+  "$drv_out $(wc -l <"$T/dev/calls" | tr -d ' ')" "0 0 [] 0"
+
+# run.sh sets the exit traps before device_check: from then on a driver
+# process exists that the session must stop on any exit (device_release).
+check "run.sh: the exit traps are set before the driver starts" \
+  "$(awk '/^device_exit_traps/ && !t { t = NR } /^device_check/ && !c { c = NR } END { print (t && c && t < c) ? "before" : "after" }' "$DIR/run.sh")" "before"
+
+# Only the web driver talks to its Node process.
+check "driver contract: no curl and no web_call outside the web driver" \
+  "$(cd "$DIR" && grep -nE '(^|[^A-Za-z_])(curl|web_call)([^A-Za-z_]|$)' run.sh verify-isolation.sh lib/*.sh |
+    grep -v '^lib/driver-web\.sh:' |
+    grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')" ""
 
 # Nothing outside the Android driver talks to adb or reads ANDROID_SERIAL;
 # load_config's check and export of it are the one exception.
@@ -665,6 +838,16 @@ check "loop: the device's own profile is back after the run" "$(on_device)" "1.0
 check "loop: summary.json" \
   "$(jq -c '[.outcome, .outcome_reason, .steps, .verified, .self_report, .tainted, .rejected_findings, .cost_usd]' "$R/summary.json")" \
   '["done","saved it",3,"met","consistent",false,1,0.0500]'
+# The Android run's prompts, byte for byte as they were at commit 64d608b: the
+# web driver's words (T_SCREEN, screen_notes) must not change a thing here.
+check "loop: on Android the turn prompt still says the phone screen, and nothing follows it but the texts" \
+  "$(grep -A1 '^Below is ' "$T/dev/turn-0.txt")" \
+  "Below is your phone screen now (shot-001, 540x1200 px).
+Texts visible on the screen with their positions [x1,y1 - x2,y2] (aiming aid only):"
+check "loop: on Android the system prompt has no key left" "$(grep -c '{{' "$R/steps/system-prompt.md")" "0"
+check "loop: on Android the system prompt and the turn prompts are byte for byte what they were" \
+  "$(for f in "$R/steps/system-prompt.md" "$T/dev/turn-0.txt" "$T/dev/turn-1.txt" "$T/dev/turn-2.txt"; do sum_of <"$f"; done | tr '\n' '|')" \
+  "1383753886 4131|1997987686 225|3765573516 416|1491356043 510|"
 
 # 2. A gesture the persona avoids, a reply that is not JSON, coordinates off
 #    the screen, and the patience cap.
@@ -701,6 +884,576 @@ rc="$(RESET_FAIL=1 loop_run "$P1" "$R" 2)"
 check "loop: a failed reset is a skipped run, with no model call" \
   "$rc $(jq -r .outcome "$R/summary.json") $(wc -l <"$T/dev/model-calls" | tr -d ' ')" "1 skipped 0"
 check "loop: a failed reset leaves the device's profile alone" "$(on_device) $(calls_matching 'font_scale 1.3')" "1.0 no  0"
+
+# --- the web driver, against a stand-in Node driver and curl ---------------------------------------
+#
+# lib/driver-web.sh talks to one long-lived Node process (engine/web/driver.mjs)
+# over a Unix socket, one JSON request and one JSON reply per call, with curl.
+# Both are replaced on PATH:
+#   node  logs its arguments and its pid (node-args, node-pids), creates the
+#         --socket path and execs sleep 300. FAKE_NODE_DIE=<msg> prints msg
+#         to stderr and exits 1 instead. `node --version` says v26.0.0.
+#   curl  logs each request body, keys sorted (calls), and "<cmd> <max-time>"
+#         (times). It answers only when the --unix-socket path exists and
+#         FAKE_WEB_DOWN is empty; otherwise it exits 7 as curl does when
+#         nothing listens. A reply comes from the first line of reply-<cmd>
+#         when that file has one ("EXIT <n>" makes curl exit n), else from the
+#         defaults below: shot writes the file it is given, quit kills the
+#         stand-in node and removes the socket.
+# The web checks run in subshells, so the Android driver loaded above stays.
+
+mkdir -p "$T/webbin" "$T/web"
+cat >"$T/webbin/node" <<'EOF'
+#!/bin/bash
+W="${FAKE_WEB:?}"
+[ "${1:-}" = --version ] && { echo v26.0.0; exit 0; }
+{ printf 'args'; printf ' [%s]' "$@"; printf '\n'; } >>"$W/node-args"
+echo $$ >>"$W/node-pids"
+if [ -n "${FAKE_NODE_DIE:-}" ]; then
+  printf '%s\n' "$FAKE_NODE_DIE" >&2
+  exit 1
+fi
+sock=""
+while [ $# -gt 0 ]; do
+  [ "$1" = --socket ] && sock="${2:-}"
+  shift
+done
+[ -z "$sock" ] || : >"$sock"
+# Like the real driver, its command line names the socket (device_release
+# signals only a process that does).
+exec -a "node-standin --socket $sock" sleep 300
+EOF
+cat >"$T/webbin/curl" <<'EOF'
+#!/bin/bash
+W="${FAKE_WEB:?}"
+[ "${1:-}" = --version ] && { echo 'curl 8.7.1 (stand-in)'; exit 0; }
+sock="" maxt="" data="" outf=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --unix-socket) sock="$2"; shift ;;
+    --max-time | -m) maxt="$2"; shift ;;
+    --data-binary | --data | --data-raw | -d) data="$2"; shift ;;
+    -o | --output) outf="$2"; shift ;;
+    -H | --header | -X | --request | --connect-timeout | -w | --write-out) shift ;;
+  esac
+  shift
+done
+case "$data" in
+  @-) body="$(cat)" ;;
+  @*) body="$(cat "${data#@}")" ;;
+  *) body="$data" ;;
+esac
+printf '%s\n' "$body" | jq -cS . >>"$W/calls" 2>/dev/null || printf 'NOT-JSON %s\n' "$body" >>"$W/calls"
+cmd="$(printf '%s' "$body" | jq -r '.cmd // ""' 2>/dev/null)"
+echo "$cmd $maxt" >>"$W/times"
+if [ -n "${FAKE_WEB_DOWN:-}" ] || [ -z "$sock" ] || [ ! -e "$sock" ]; then
+  echo "curl: (7) Failed to connect to localhost port 80 after 0 ms: Couldn't connect to server" >&2
+  exit 7
+fi
+q="$W/reply-$cmd"
+reply=""
+if [ -s "$q" ]; then
+  reply="$(head -n 1 "$q")"
+  tail -n +2 "$q" >"$q.tmp" && mv "$q.tmp" "$q"
+fi
+case "$reply" in
+  "EXIT "*) exit "${reply#EXIT }" ;;
+  SLEEP)
+    sleep "${maxt:-30}"
+    echo "curl: (28) Operation timed out after ${maxt:-30}000 milliseconds with 0 bytes received" >&2
+    exit 28
+    ;;
+esac
+if [ -z "$reply" ]; then
+  case "$cmd" in
+    ping) reply='{"ok":true,"playwright":"1.65.1","browser":"Chromium 141.0"}' ;;
+    device) reply='{"ok":true,"css_w":412,"css_h":839,"shot_w":540,"shot_h":1100,"name":"Pixel 7"}' ;;
+    shot)
+      printf 'fake-png' >"$(printf '%s' "$body" | jq -r .path)"
+      reply='{"ok":true,"w":540,"h":1100,"reused":false}'
+      ;;
+    hints) reply='{"ok":true,"lines":[]}' ;;
+    notes) reply='{"ok":true,"dialog":null,"picker":null}' ;;
+    nodes) reply='{"ok":true,"tsv":""}' ;;
+    ready) reply='{"ok":true,"ready":true}' ;;
+    eval) reply='{"ok":true,"value":null}' ;;
+    quit)
+      while read -r p; do kill "$p" 2>/dev/null; done <"$W/node-pids"
+      rm -f "$sock"
+      reply='{"ok":true}'
+      ;;
+    *) reply='{"ok":true}' ;;
+  esac
+fi
+if [ -n "$outf" ]; then printf '%s\n' "$reply" >"$outf"; else printf '%s\n' "$reply"; fi
+EOF
+chmod +x "$T/webbin/node" "$T/webbin/curl"
+
+# web_env — in a subshell: the web driver instead of the Android one, the
+# stand-ins on PATH, the settings load_config and device_check would have set,
+# and a driver that is up (WEB_DIR with a socket in it).
+web_env() {
+  export PATH="$T/webbin:$PATH" FAKE_WEB="$T/web"
+  export FAKE_WEB_DOWN="${FAKE_WEB_DOWN:-}" FAKE_NODE_DIE="${FAKE_NODE_DIE:-}"
+  unset -f $DRIVER_FUNCTIONS adbs is_emulator ui_raw type_text ascii_for_input device_profile_file 2>/dev/null
+  # shellcheck source=lib/driver-web.sh
+  source "$DIR/lib/driver-web.sh"
+  PLATFORM=web APP_ID=com.example.fake APP_NAME=Selftest APP_URL=http://127.0.0.1:8123/ APP_REPO="$T/web/repo"
+  WEB_VIEWPORT="${WEB_VP:-phone}" WEB_ALLOWED_ORIGINS="" WEB_HEADED=0 WEB_TYPE_DELAY_MS=60 WEB_START_TIMEOUT=10
+  APP_VERSION_CMD="" SHOT_WIDTH=540 SHOT_HEIGHT=1100 DEV_W=412 DEV_H=839 SCALE=0.762963 UI_HINTS=text
+  mkdir -p "$T/web/up" && : >"$T/web/up/driver.sock"
+  WEB_DIR="$T/web/up"
+}
+# web_reset — no calls logged, no replies queued, no stand-in node left.
+web_reset() {
+  [ ! -f "$T/web/node-pids" ] || while read -r p; do kill "$p" 2>/dev/null; done <"$T/web/node-pids"
+  rm -f "$T/web"/reply-* "$T/web/node-args" "$T/web/node-pids"
+  : >"$T/web/calls"
+  : >"$T/web/times"
+  : >"$T/web/err"
+}
+web_queue() { # web_queue <cmd> <reply>... — the next replies to <cmd>, in order
+  local c="$1"
+  shift
+  printf '%s\n' "$@" >>"$T/web/reply-$c"
+}
+web_cmds() { jq -r .cmd "$T/web/calls" 2>/dev/null | tr '\n' ' '; }
+web_ncalls() { grep -c . "$T/web/calls" | tr -d ' '; }
+web_last() { tail -n 1 "$T/web/calls"; }
+sorted() { jq -cS . <<<"$1"; }
+# web_alive — how many stand-in nodes are still running (after up to 2 s).
+web_alive() {
+  local i p n
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    n=0
+    [ ! -f "$T/web/node-pids" ] || while read -r p; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done <"$T/web/node-pids"
+    [ "$n" = 0 ] && break
+    sleep 0.1
+  done
+  echo "$n"
+}
+# node_arg <flag> — the value the last stand-in node start got for <flag>.
+node_arg() { tail -n 1 "$T/web/node-args" 2>/dev/null | perl -ne 'BEGIN { $f = shift } print "$1\n" if /\[\Q$f\E\] \[([^\]]*)\]/' -- "$1"; }
+mode_of() { perl -e 'printf "%o", (stat $ARGV[0])[2] & 0777' "$1" 2>/dev/null; }
+mkdir -p "$T/web/repo"
+
+# Engine-called functions with no driver to talk to are no-ops that succeed;
+# hook helpers with no meaning on web fail where they are called, and say why.
+web_reset
+drv_out="$( (web_env; unset WEB_DIR; device_profile_recover; r1=$?; device_release; echo "$r1 $?") 2>/dev/null)"
+check "web: device_profile_recover and device_release with no driver succeed and make no call" "$drv_out $(web_ncalls)" "0 0 0"
+web_reset
+drv_out="$( (web_env; export FAKE_WEB_DOWN=1; video_start "$T/web/v.webm"; echo "$? [${VIDEO_RECORDING:-}]") 2>/dev/null)"
+check "web: video_start with the driver down still succeeds, and records nothing" "$drv_out" "0 []"
+web_reset
+drv_out="$( (web_env; video_start "$T/web/v.webm"; echo "$? [${VIDEO_RECORDING:-}] $(jq -r .path <<<"$(web_last)")") 2>/dev/null)"
+check "web: video_start asks the driver to record into the file" "$drv_out" "0 [1] $T/web/v.webm"
+web_reset
+drv_out="$( (web_env; gallery_add "$T/web/x.png"; r1=$?; gallery_clear; echo "$r1 $?") 2>"$T/web/err")"
+check "web: gallery_add and gallery_clear fail, and say there is no gallery" \
+  "$drv_out $(grep -c 'PLATFORM=web: no photo gallery' "$T/web/err") $(web_ncalls)" "1 1 2 0"
+web_reset
+drv_out="$( (web_env; keyboard_hide; echo $?) 2>/dev/null)"
+check "web: keyboard_hide has no keyboard to hide" "$drv_out $(web_ncalls)" "0 0"
+
+# The profile: the persona's goes on through the driver; the default comes back
+# even when the driver is gone.
+web_reset
+drv_out="$( (web_env; device_profile_apply 1.3 true; echo $?) 2>/dev/null)"
+check "web: device_profile_apply sends the font scale and the theme" \
+  "$drv_out $(jq -c '[.cmd, (.font_scale * 10 | round), .dark]' <<<"$(web_last)")" '0 ["profile",13,true]'
+web_reset
+drv_out="$( (web_env; export FAKE_WEB_DOWN=1; device_profile_apply 1.3 true; r1=$?; device_profile_restore; echo "$r1 $?") 2>/dev/null)"
+check "web: with the driver down, the apply fails and the restore does not" "$drv_out" "1 0"
+web_reset
+drv_out="$( (web_env; device_profile_restore; echo $?) 2>/dev/null)"
+check "web: device_profile_restore puts back 1.0 and the light theme" \
+  "$drv_out $(jq -c '[.cmd, (.font_scale * 10 | round), .dark]' <<<"$(web_last)")" '0 ["profile",10,false]'
+
+# --- web preflight: the driver process ---
+
+web_reset
+: >"$RUNS_DIR/.web-driver.log"
+(
+  web_env
+  unset WEB_DIR
+  R="$T/web/pre"
+  : >"$R"
+  device_check || exit 1
+  sock="$(node_arg --socket)"
+  {
+    echo "size=$DEV_W $DEV_H $SCALE $SHOT_HEIGHT"
+    echo "name=$(device_name)"
+    echo "sock=$(basename "$sock") $([ "$(dirname "$sock")" = "$WEB_DIR" ] && echo in-WEB_DIR) $(mode_of "$WEB_DIR")"
+    echo "pid=$([ "$(cat "$WEB_DIR/driver.pid" 2>/dev/null)" = "$(tail -n 1 "$T/web/node-pids")" ] && kill -0 "$(cat "$WEB_DIR/driver.pid")" && echo alive)"
+    echo "dir=$WEB_DIR"
+  } >>"$R"
+  : >"$T/web/calls"
+  device_release
+  echo "release=$? $(web_cmds)" >>"$R"
+  : >"$T/web/calls"
+  device_release
+  echo "again=$? $(web_ncalls)" >>"$R"
+) 2>"$T/web/err"
+pre() { sed -n "s/^$1=//p" "$T/web/pre"; }
+check "web preflight: device_check sets the CSS size, the scale and the screenshot height" "$(pre size)" "412 839 0.762963 1100"
+check "web preflight: device_name is the browser and the device it emulates" "$(pre name)" "Chromium 141.0 (Pixel 7)"
+check "web preflight: the socket is driver.sock in WEB_DIR, a directory only this user can enter" "$(pre sock)" "driver.sock in-WEB_DIR 700"
+check "web preflight: driver.pid holds the running driver's pid" "$(pre pid)" "alive"
+check "web preflight: the driver is started on driver.mjs, for this shell, the app and the viewport" \
+  "$(tail -n 1 "$T/web/node-args" 2>/dev/null | perl -ne 'print "driver.mjs" if m{^args \[[^\]]*/web/driver\.mjs\] }')|$(node_arg --parent)|$(node_arg --app-url)|$(node_arg --viewport)|$(node_arg --shot-width)|$(node_arg --type-delay)|$(grep -c '\[--headed\]' "$T/web/node-args" 2>/dev/null)" \
+  "driver.mjs|$$|http://127.0.0.1:8123/|phone|540|60|0"
+check "web preflight: device_release sends quit and leaves no driver and no directory" \
+  "$(pre release) $(web_alive) $([ -n "$(pre dir)" ] && [ ! -e "$(pre dir)" ] && echo gone)" "0 quit  0 gone"
+check "web preflight: a second device_release succeeds and makes no call" "$(pre again)" "0 0"
+
+# A driver that dies at start (no Playwright, no browser): device_check stops,
+# with the end of the driver's log, which each device_check starts afresh.
+web_reset
+msg="Executable doesn't exist at /x/chrome-headless-shell — run: npx playwright install chromium"
+for i in 1 2; do
+  drv_out="$( (web_env; unset WEB_DIR; export FAKE_NODE_DIE="$msg"; device_check; echo carried-on) 2>"$T/web/err")"
+done
+sock="$(node_arg --socket)"
+check "web preflight: a driver that dies at start ends device_check with its log, and nothing is left" \
+  "[$drv_out] $(grep -qF "$msg" "$T/web/err" && echo told) $(web_alive) $([ -n "$sock" ] && [ ! -e "$(dirname "$sock")" ] && echo gone)" \
+  "[] told 0 gone"
+check "web preflight: the driver's log is in RUNS_DIR, started afresh by each device_check" \
+  "$(grep -cF "$msg" "$RUNS_DIR/.web-driver.log" 2>/dev/null)" "1"
+# A driver that never answers ping: device_check gives up after
+# WEB_START_TIMEOUT seconds and kills it.
+web_reset
+drv_out="$( (web_env; unset WEB_DIR; export FAKE_WEB_DOWN=1; WEB_START_TIMEOUT=1; device_check; echo carried-on) 2>"$T/web/err")"
+sock="$(node_arg --socket)"
+check "web preflight: a driver that never answers is killed, and device_check dies" \
+  "[$drv_out] $(grep -q 'ERROR' "$T/web/err" && echo died) $(web_alive) $([ -n "$sock" ] && [ ! -e "$(dirname "$sock")" ] && echo gone)" \
+  "[] died 0 gone"
+# A socket that is there but never answers: each ping hangs until its
+# --max-time. device_check keeps a deadline, so it still gives up after about
+# WEB_START_TIMEOUT seconds, not after that many tries of 5 s each.
+web_reset
+web_queue ping SLEEP SLEEP SLEEP SLEEP SLEEP SLEEP SLEEP SLEEP SLEEP SLEEP
+t0="$(date +%s)"
+drv_out="$( (web_env; unset WEB_DIR; WEB_START_TIMEOUT=2; device_check; echo carried-on) 2>"$T/web/err")"
+elapsed=$(($(date +%s) - t0))
+check "web preflight: a ping that hangs ends device_check within WEB_START_TIMEOUT + 5 s" \
+  "[$drv_out] $(grep -c 'did not answer within 2s' "$T/web/err") $([ "$elapsed" -le 7 ] && echo in-time || echo "took ${elapsed}s") $(web_alive)" \
+  "[] 1 in-time 0"
+# A driver that died long ago left its pid in driver.pid, and an unrelated
+# process has it now: device_release must not signal it, nor wait for it.
+web_reset
+sleep 30 &
+other=$!
+drv_out="$( (web_env; echo "$other" >"$WEB_DIR/driver.pid"; device_release; echo "$? $([ -e "$T/web/up" ] || echo gone)") 2>/dev/null)"
+check "web: device_release leaves a process that only reuses the driver's old pid alone" \
+  "$drv_out $(kill -0 "$other" 2>/dev/null && echo alive) $(web_ncalls)" "0 gone alive 0"
+kill "$other" 2>/dev/null
+wait "$other" 2>/dev/null
+# ps cuts a command line at the terminal's width when COLUMNS says so (procps
+# does, on Linux): the driver's must still be recognised by its socket.
+web_reset
+drv_out="$( (web_env; unset WEB_DIR; export COLUMNS=40; device_check && : >"$T/web/calls" && device_release; echo "$? $(web_cmds)") 2>/dev/null)"
+check "web: device_release recognises its driver however narrow ps thinks the screen is" \
+  "$drv_out$(web_alive)" "0 quit 0"
+# An allowed origin without its scheme allows nothing: device_check says so.
+web_reset
+drv_out="$( (web_env; unset WEB_DIR; WEB_ALLOWED_ORIGINS='https://login.example.org accounts.example.com'; device_check; device_release) 2>&1 >/dev/null)"
+check "web preflight: a WEB_ALLOWED_ORIGINS entry that is not an origin is warned about" \
+  "$(grep -c "WARNING: WEB_ALLOWED_ORIGINS: 'accounts.example.com'" <<<"$drv_out") $(grep -c 'login.example.org' <<<"$drv_out")" "1 0"
+
+# The traps run.sh sets, now before device_check, in a shell sent TERM while
+# a video records: it ends there, stops the video, puts the profile back and
+# stops the driver, in that order.
+web_reset
+rm -f "$T/web/after-term"
+PATH="$T/webbin:$PATH" FAKE_WEB="$T/web" RUNS_DIR="$RUNS_DIR" "$BASH" -c '
+  source "$1/lib/common.sh"
+  PLATFORM=web APP_ID=com.example.fake APP_NAME=Selftest APP_URL=http://127.0.0.1:8123/ APP_REPO="$2/repo"
+  WEB_VIEWPORT=phone WEB_ALLOWED_ORIGINS="" WEB_HEADED=0 WEB_TYPE_DELAY_MS=60 WEB_START_TIMEOUT=10
+  APP_VERSION_CMD="" SHOT_WIDTH=540 UI_HINTS=text
+  source "$1/lib/device.sh"
+  device_exit_traps
+  device_check
+  video_start "$2/v.webm"
+  kill -TERM $$
+  echo carried-on >"$2/after-term"' _ "$DIR" "$T/web" 2>/dev/null
+check "web: TERM in the middle of a run ends the session, stops the video, restores, then stops the driver" \
+  "$? $(web_cmds | tr ' ' '\n' | grep -xE 'video_stop|profile|quit' | tr '\n' ' ')$(web_alive)|$(cat "$T/web/after-term" 2>/dev/null)" \
+  "143 video_stop profile quit 0|"
+
+# app_install checks that APP_URL answers; app_version comes from APP_VERSION_CMD.
+web_reset
+drv_out="$( (web_env; app_install; echo $?) 2>/dev/null)"
+check "web preflight: app_install checks that APP_URL is reachable" "$drv_out $(web_cmds)" "0 probe "
+web_reset
+web_queue probe '{"ok":false,"error":"connect ECONNREFUSED 127.0.0.1:8123"}'
+drv_out="$( (web_env; app_install; echo carried-on) 2>"$T/web/err")"
+check "web preflight: app_install dies when APP_URL is not reachable" \
+  "$? [$drv_out] $(grep 'is not reachable' "$T/web/err" | grep -c 'http://127.0.0.1:8123/')" "1 [] 1"
+printf '2.4.0\nbuild 7\n' >"$T/web/repo/VERSION"
+check "web preflight: app_version is the first line APP_VERSION_CMD prints, run in APP_REPO" \
+  "$( (web_env; APP_VERSION_CMD='cat VERSION'; app_version) 2>/dev/null)" "2.4.0"
+check "web preflight: no APP_VERSION_CMD, no version" "$( (web_env; v="$(app_version)"; echo "$? [$v]") 2>/dev/null)" "0 []"
+check "web preflight: a failing APP_VERSION_CMD gives no version and does not fail" \
+  "$( (web_env; APP_VERSION_CMD='echo half; exit 3'; v="$(app_version)"; echo "$? [$v]") 2>/dev/null)" "0 []"
+
+# --- web: what the persona does, through the stand-in ---
+#
+# web_act <action-json> — perform_action on web; prints "<description>|<rc>".
+web_act() {
+  (
+    web_env
+    sleep() { :; }
+    out="$(perform_action "$1")"
+    printf '%s|%s' "$out" "$?"
+  ) 2>>"$T/web/err"
+}
+web_reset
+check "web action: tap" "$(web_act '{"type": "tap", "x": 100, "y": 200}')" "stuknięcie w (100, 200)|0"
+check "web action: a tap goes to the driver in screenshot pixels" "$(web_last)" "$(sorted '{"cmd":"act","type":"tap","x":100,"y":200,"persona":true}')"
+web_reset
+check "web action: a tap off the screenshot is refused, not sent" \
+  "$(web_act '{"type": "tap", "x": 900, "y": 10}') $(web_ncalls)" "niepoprawne współrzędne (900, 10) — obraz ma 540x1100 px|1 0"
+web_reset
+check "web action: long_press" "$(web_act '{"type": "long_press", "x": 100, "y": 200}')" "przytrzymanie w (100, 200)|0"
+check "web action: long_press is sent as one" "$(web_last)" "$(sorted '{"cmd":"act","type":"long_press","x":100,"y":200,"persona":true}')"
+web_reset
+check "web action: swipe" "$(web_act '{"type": "swipe", "x1": 270, "y1": 900, "x2": 270, "y2": 300}')" "przesunięcie palcem z (270, 900) do (270, 300)|0"
+check "web action: swipe is sent with both ends" "$(web_last)" "$(sorted '{"cmd":"act","type":"swipe","x1":270,"y1":900,"x2":270,"y2":300,"persona":true}')"
+web_reset
+check "web action: a swipe that ends off the screenshot is refused, not sent" \
+  "$(web_act '{"type": "swipe", "x1": 270, "y1": 900, "x2": 270, "y2": 5000}') $(web_ncalls)" "niepoprawne współrzędne przesunięcia|1 0"
+web_reset
+check "web action: scroll up, and down by default" \
+  "$(web_act '{"type": "scroll", "direction": "up"}') $(web_act '{"type": "scroll"}')" "przewinięcie (up)|0 przewinięcie (down)|0"
+check "web action: scroll is sent with its direction" "$(jq -c '[.cmd, .type, .direction, .persona]' "$T/web/calls" | tr '\n' ' ')" \
+  '["act","scroll","up",true] ["act","scroll","down",true] '
+web_reset
+check "web action: typing keeps every character, and says so without an ASCII note" \
+  "$(web_act '{"type": "type", "text": "Zażółć gęślą jaźń"}')" "wpisano tekst: Zażółć gęślą jaźń|0"
+check "web action: the text reaches the driver byte for byte" \
+  "$(jq -r '[.cmd, .type, .text, .persona] | map(tostring) | join("|")' <<<"$(web_last)")" "act|type|Zażółć gęślą jaźń|true"
+web_reset
+long="$(printf 'abcdefghij%.0s' $(seq 1 100))"
+web_act "$(jq -cn --arg t "$long" '{type: "type", text: $t}')" >/dev/null
+web_act '{"type": "type", "text": "short"}' >/dev/null
+# The driver allows 15 s + (delay + 20 ms) a character; curl gets 30 s + twice
+# the per-character part, so it always outlasts the driver: 1000 characters at
+# 60 ms are 30 + 1000 x 80 x 2 / 1000 = 190 s, "short" stays at 30 s.
+check "web action: typing gets a --max-time of 30 s + 2 x (delay + 20 ms) a character" \
+  "$(awk '$1 == "act" { printf "%s ", $2 }' "$T/web/times")" "190 30 "
+web_reset
+check "web action: an empty text is refused, not sent" "$(web_act '{"type": "type", "text": ""}') $(web_ncalls)" "pusty tekst do wpisania|1 0"
+web_reset
+check "web action: back" "$(web_act '{"type": "back"}')" "Wstecz w przeglądarce|0"
+check "web action: back is sent" "$(web_last)" "$(sorted '{"cmd":"act","type":"back","persona":true}')"
+web_queue act '{"ok":true,"history":false}' '{"ok":true,"popup":"closed"}'
+check "web action: back with nowhere to go, and back that closes a tab" \
+  "$(web_act '{"type": "back"}') / $(web_act '{"type": "back"}')" \
+  "Wstecz w przeglądarce — nie ma dokąd wrócić|0 / Wstecz w przeglądarce (karta zamknięta, powrót do poprzedniej)|0"
+web_reset
+check "web action: enter" "$(web_act '{"type": "enter"}') $(web_last)" "Enter na klawiaturze|0 $(sorted '{"cmd":"act","type":"enter","persona":true}')"
+web_reset
+check "web action: wait makes no call" "$(web_act '{"type": "wait"}') $(web_ncalls)" "odczekanie 3 s|0 0"
+check "web action: done and give_up end the run and make no call" \
+  "$(web_act '{"type": "done", "reason": "x"}') $(web_act '{"type": "give_up", "reason": "x"}') $(web_ncalls)" "done|2 give_up|2 0"
+web_reset
+check "web action: paste" "$(web_act '{"type": "paste"}') $(web_last)" "wklejono ze schowka|0 $(sorted '{"cmd":"act","type":"paste","persona":true}')"
+web_queue act '{"ok":true,"pasted":false}'
+check "web action: paste with nothing on the clipboard" "$(web_act '{"type": "paste"}')" "schowek jest pusty|0"
+web_reset
+check "web action: an unknown type is refused, not sent" "$(web_act '{"type": "fly"}') $(web_ncalls)" "nieznany typ akcji: 'fly'|1 0"
+
+# What the driver reports about an action becomes the persona's words.
+tap='{"type": "tap", "x": 100, "y": 200}'
+web_reset
+web_queue act '{"ok":true,"blocked":true}' \
+  '{"ok":true,"dialog":{"type":"confirm","message":"Delete this note?","default":""}}' \
+  '{"ok":true,"popup":"opened"}' \
+  '{"ok":true,"picker":"select"}'
+check "web action: a link that leaves the app" "$(web_act "$tap")" \
+  "stuknięcie w (100, 200) — link prowadzi poza aplikację; środowisko testowe go nie otwiera|0"
+check "web action: a tap that opens a browser message box" "$(web_act "$tap")" \
+  "stuknięcie w (100, 200) — otworzyło się okno przeglądarki (opis przy następnym ekranie)|0"
+check "web action: a tap that opens a tab" "$(web_act "$tap")" "stuknięcie w (100, 200) — otworzyła się nowa karta|0"
+check "web action: a tap on a field whose picker the screenshot cannot show" "$(web_act "$tap")" \
+  "stuknięcie w (100, 200) — to pole otwiera okno wyboru przeglądarki, którego zrzut nie pokazuje [rig]; wpisz wybraną wartość akcją type|0"
+web_reset
+web_queue act '{"ok":true,"selected":"Banana"}' '{"ok":true,"options":["Apple","Banana","Cherry"]}'
+check "web action: typing into an open list picks from it" "$(web_act '{"type": "type", "text": "Banana"}')" "wybrano z listy: Banana|0"
+check "web action: typing what the list does not have names what it does" "$(web_act '{"type": "type", "text": "Kiwi"}')" \
+  "na liście nie ma pozycji „Kiwi” — do wyboru: Apple, Banana, Cherry|1"
+web_reset
+web_queue act '{"ok":true,"refused":"dialog"}' '{"ok":true,"answered":"accepted"}' '{"ok":true,"answered":"dismissed"}'
+check "web action: a gesture while a message box is open is refused" "$(web_act "$tap")" \
+  "najpierw odpowiedz na okno przeglądarki: Enter = OK, Wstecz = Anuluj|1"
+check "web action: enter and back answer a message box" \
+  "$(web_act '{"type": "enter"}') / $(web_act '{"type": "back"}')" \
+  "Enter: okno przeglądarki zatwierdzone (OK)|0 / Wstecz: okno przeglądarki zamknięte (Anuluj)|0"
+# A message box the typing itself opened stops it: the persona hears how much
+# went in (the driver counts characters, so Polish letters count as one).
+web_reset
+web_queue act '{"ok":true,"dialog":{"type":"alert","message":"Three!","default":""},"typed":4}' \
+  '{"ok":true,"dialog":{"type":"alert","message":"One!","default":""},"typed":1}'
+check "web action: typing cut short by a message box says how much went in" \
+  "$(web_act '{"type": "type", "text": "Zażółć gęślą"}') / $(web_act '{"type": "type", "text": "xyz"}')" \
+  "wpisano tekst: Zażó (przerwane po 4 znakach) — otworzyło się okno przeglądarki (opis przy następnym ekranie)|0 / wpisano tekst: x (przerwane po 1 znaku) — otworzyło się okno przeglądarki (opis przy następnym ekranie)|0"
+web_reset
+check "web action: with the driver down, an action fails and says so" \
+  "$(FAKE_WEB_DOWN=1 web_act "$tap")" "nie udało się wykonać akcji: sterownik przeglądarki nie odpowiada|1"
+web_reset
+check "web action: on a desktop viewport a tap is a click and a swipe is a mouse drag" \
+  "$(WEB_VP=desktop web_act "$tap") / $(WEB_VP=desktop web_act '{"type": "swipe", "x1": 270, "y1": 900, "x2": 270, "y2": 300}')" \
+  "kliknięcie w (100, 200)|0 / przeciągnięcie myszą z (270, 900) do (270, 300)|0"
+
+# --- web: what is on the screen but not on the screenshot ---
+#
+# web_notes <notes-reply> — screen_notes with the driver answering that.
+web_notes() {
+  web_reset
+  web_queue notes "$1"
+  (web_env; screen_notes) 2>>"$T/web/err"
+}
+check "web notes: nothing open, nothing said" "[$(web_notes '{"ok":true,"dialog":null,"picker":null}')] $(web_cmds)" "[] notes "
+check "web notes: with the driver down, nothing said, and no failure" \
+  "$(web_reset; (web_env; export FAKE_WEB_DOWN=1; n="$(screen_notes)"; echo "$? [$n]") 2>/dev/null)" "0 []"
+check "web notes: an alert" "$(web_notes '{"ok":true,"dialog":{"type":"alert","message":"Saved!","default":""},"picker":null}')" \
+  'A browser message box is open (it is not on the screenshot): "Saved!". Its only button is OK: answer with {"type": "enter"}.'
+check "web notes: a confirmation" "$(web_notes '{"ok":true,"dialog":{"type":"confirm","message":"Delete this note?","default":""},"picker":null}')" \
+  'A browser message box is open (it is not on the screenshot): "Delete this note?". Buttons: OK and Cancel. OK = {"type": "enter"}, Cancel = {"type": "back"}.'
+check "web notes: a question with a field" "$(web_notes '{"ok":true,"dialog":{"type":"prompt","message":"Your name?","default":"Ala"},"picker":null}')" \
+  'A browser message box is open (it is not on the screenshot): "Your name?". Buttons: OK and Cancel. OK = {"type": "enter"}, Cancel = {"type": "back"}. The field holds "Ala"; {"type": "type", "text": "..."} fills it.'
+check "web notes: a message's line breaks are flattened" \
+  "$(web_notes '{"ok":true,"dialog":{"type":"alert","message":"First line\nsecond line","default":""},"picker":null}')" \
+  'A browser message box is open (it is not on the screenshot): "First line second line". Its only button is OK: answer with {"type": "enter"}.'
+check "web notes: a message is cut at 500 characters" \
+  "$(web_notes "$(jq -cn --arg m "$(printf 'x%.0s' $(seq 1 600))" '{ok: true, dialog: {type: "alert", message: $m, default: ""}, picker: null}')" |
+    perl -ne 'print length($1) if /screenshot\): "(x+)"/')" "500"
+check "web notes: an open list, with the chosen item" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"select","options":[{"label":"Apple","selected":false},{"label":"Banana","selected":true},{"label":"Cherry","selected":false}]}}')" \
+  'A list to choose from is open (the browser shows it outside the page, so it is not on the screenshot): "Apple", "Banana" (chosen), "Cherry". To choose: {"type": "type", "text": "<an item>"}; {"type": "back"} closes it.'
+check "web notes: a list names at most 50 items" \
+  "$(web_notes "$(jq -cn '{ok: true, dialog: null, picker: {type: "select", options: [range(1; 61) | {label: "Item \(.)", selected: false}]}}')" |
+    grep -o '"Item [0-9]*"' | wc -l | tr -d ' ')" "50"
+check "web notes: a file chooser" "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"file"}}')" \
+  "A file chooser would open here; the test rig cannot pick files [rig]."
+check "web notes: a date picker says how to type the date" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"date"}}' | grep -c '{"type": "type"')" "1"
+
+# --- web: what the persona and the hooks read ---
+
+web_reset
+web_queue hints '{"ok":true,"lines":["- \"Save note\" @ [131,262 - 393,341]","- \"Cancel\" @ [10,20 - 30,40]"]}'
+check "web: ui_hints passes the driver's lines through" \
+  "$( (web_env; ui_hints) 2>/dev/null)|$(jq -c '[.cmd, .mode, .persona]' <<<"$(web_last)")" \
+  '- "Save note" @ [131,262 - 393,341]
+- "Cancel" @ [10,20 - 30,40]|["hints","text",true]'
+web_reset
+check "web: ui_hints asks for labels too with UI_HINTS=full" \
+  "$( (web_env; UI_HINTS=full; ui_hints) >/dev/null 2>&1; jq -r .mode <<<"$(web_last)")" "full"
+web_reset
+check "web: ui_hints makes no call with UI_HINTS=none" "$( (web_env; UI_HINTS=none; h="$(ui_hints)"; echo "$? [$h]") 2>/dev/null) $(web_ncalls)" "0 [] 0"
+web_reset
+web_queue nodes '{"ok":true,"tsv":"1\t100\t200\t300\t260\tSave\t\n0\t0\t0\t24\t24\t\tClose"}'
+check "web: ui_nodes is the driver's TSV" "$( (web_env; ui_nodes) 2>/dev/null)" "$(printf '1\t100\t200\t300\t260\tSave\t\n0\t0\t0\t24\t24\t\tClose')"
+web_reset
+web_queue nodes '{"ok":true,"tsv":"1\t0\t0\t10\t10\tA\t\n1\t0\t20\t10\t30\tB\t"}' \
+  '{"ok":true,"tsv":"1\t0\t0\t10\t10\tB\t\n1\t0\t20\t10\t30\tC\t"}' \
+  '{"ok":true,"tsv":"1\t0\t0\t10\t10\tC\t"}'
+check "web: ui_collect reads, scrolls and reads until nothing is new" \
+  "$( (web_env; sleep() { :; }; ui_collect) 2>/dev/null | tr '\n' ' ')$(grep -c "$(sorted '{"cmd":"scroll_css","direction":"down"}')" "$T/web/calls")" "A B C 2"
+
+# The hooks' helpers, each one driver command.
+web_reset
+drv_out="$( (web_env; app_stop && app_clear && app_set_locale pl-PL && app_start && tap_dev 10 20 && echo ok) 2>/dev/null)"
+check "web hooks: app_stop, app_clear, app_set_locale, app_start and tap_dev" "$drv_out $(web_cmds)" "ok pages_close context_new locale start tap_css "
+check "web hooks: the locale and the tap's CSS pixels" "$(jq -c 'select(.cmd == "locale" or .cmd == "tap_css")' "$T/web/calls" | tr '\n' ' ')" \
+  "$(sorted '{"cmd":"locale","locale":"pl-PL"}') $(sorted '{"cmd":"tap_css","x":10,"y":20}') "
+web_reset
+drv_out="$( (web_env; app_wait_ready 5; echo $?) 2>/dev/null)"
+check "web hooks: app_wait_ready waits in the driver, and curl gives it 10 s more" \
+  "$drv_out $(web_last) $(awk '$1 == "ready" { print $2 + 0 }' "$T/web/times")" "0 $(sorted '{"cmd":"ready","timeout_s":5}') 15"
+web_reset
+web_queue ready '{"ok":true,"ready":false}'
+drv_out="$( (web_env; app_wait_ready 5; echo $?) 2>"$T/web/err")"
+check "web hooks: an app that never gets ready is a log line and 1" \
+  "$drv_out $(grep -c 'com.example.fake did not become ready within 5s' "$T/web/err")" "1 1"
+web_reset
+drv_out="$( (web_env; app_restart; echo $?) 2>/dev/null)"
+check "web hooks: app_restart closes the pages, starts the app and waits for it" \
+  "$drv_out $(web_cmds)$(jq -r 'select(.cmd == "ready") | .timeout_s' "$T/web/calls")" "0 pages_close start ready 90"
+web_reset
+printf 'Kopiuj ąę „cytat”\ndruga linia' >"$T/web/clip.txt"
+drv_out="$( (web_env; clipboard_set "$T/web/clip.txt"; echo $?) 2>/dev/null)"
+check "web hooks: clipboard_set hands the file's text to the driver, byte for byte" \
+  "$drv_out $(jq -r .cmd <<<"$(web_last)") $([ "$(jq -r .text <<<"$(web_last)")" = "$(cat "$T/web/clip.txt")" ] && echo same)" "0 clipboard same"
+web_reset
+web_queue eval '{"ok":true,"value":"3"}' '{"ok":true,"value":{"notes":2}}'
+check "web hooks: web_eval prints a string as it is and anything else as JSON" \
+  "$( (web_env; web_eval 'localStorage.getItem("n")'; web_eval '({notes: 2})') 2>/dev/null | tr '\n' ' ')$(jq -r .expr "$T/web/calls" | head -1)" \
+  '3 {"notes":2} localStorage.getItem("n")'
+
+# --- web: a whole persona run, with no browser and no model ---
+#
+# The stand-in model and its queue are the Android run's (loop_reset, turn).
+# web_loop_run <persona-json> <run-dir> <run-number> — prints run_persona's exit code.
+web_loop_run() {
+  (
+    web_env
+    sleep() { :; }
+    WEB_VIEWPORT=phone
+    platform_terms
+    CLAUDE_BIN="$T/stub-loop-claude"
+    BRIEF_FILE="$T/loop/brief.md" STATE_PERSONA_fresh="You have just opened the app."
+    MAX_STEPS=10 SETTLE_SECONDS=0 POST_STALL_WAIT=0 CAPTURE_SETTLE_SECONDS=0 STATE_MAX_CHARS=24000
+    MODEL_PERSONA=stub MODEL_JUDGE=stub
+    reset_app() { app_clear && app_start; }
+    run_persona "$1" "$2" "$3"
+    echo "$?"
+  ) 2>>"$T/web/loop-log"
+}
+web_reset
+printf '%s\n' '# Raport' '' '## Problems' >"$T/dev/report"
+loop_reset "$(turn '{"type": "tap", "x": 100, "y": 200}')" \
+  "$(turn '{"type": "enter"}')" \
+  "$(turn '{"type": "done", "reason": "all set"}')"
+web_queue hints '{"ok":true,"lines":["- \"Delete\" @ [50,100 - 150,130]"]}'
+web_queue notes '{"ok":true,"dialog":null,"picker":null}' \
+  '{"ok":true,"dialog":{"type":"confirm","message":"Delete this note?","default":""},"picker":null}' \
+  '{"ok":true,"dialog":null,"picker":null}'
+web_queue act '{"ok":true,"dialog":{"type":"confirm","message":"Delete this note?","default":""}}' \
+  '{"ok":true,"answered":"accepted"}'
+PW='{"id": "pw", "name": "Ewa, 41", "language": "en", "start_state": "fresh", "needs": ["Delete the old note"], "patience": {"max_steps": 6}, "device": {"font_scale": 1.3, "dark_mode": true}}'
+R="$T/loop/pw/run-1"
+rc="$(web_loop_run "$PW" "$R" 1)"
+check "web loop: a normal run returns 0" "$rc" "0"
+check "web loop: the system prompt has the web wording, paste and the browser's Back, and no key left" \
+  "$(grep -c '^You are taking part in a usability study of a web app\.' "$R/steps/system-prompt.md" 2>/dev/null) $(grep -c '^- {"type": "paste"}' "$R/steps/system-prompt.md" 2>/dev/null) $(grep -c "(the browser's Back)" "$R/steps/system-prompt.md" 2>/dev/null) $(grep -c 'Android\|{{' "$R/steps/system-prompt.md" 2>/dev/null)" \
+  "1 1 1 0"
+check "web loop: the turn prompt says the phone screen, and shows the texts" \
+  "$(grep -A2 '^Below is ' "$T/dev/turn-0.txt" 2>/dev/null)" \
+  'Below is your phone screen now (shot-001, 540x1100 px).
+Texts visible on the screen with their positions [x1,y1 - x2,y2] (aiming aid only):
+- "Delete" @ [50,100 - 150,130]'
+check "web loop: turn 2 is told about the message box, right below the screen line" \
+  "$(grep -A1 '^Below is ' "$T/dev/turn-1.txt" 2>/dev/null)" \
+  'Below is your phone screen now (shot-002, 540x1100 px).
+A browser message box is open (it is not on the screenshot): "Delete this note?". Buttons: OK and Cancel. OK = {"type": "enter"}, Cancel = {"type": "back"}.'
+check "web loop: with nothing open, no note" \
+  "$(cat "$T/dev/turn-0.txt" "$T/dev/turn-2.txt" 2>/dev/null | grep -c 'message box') $(ls "$T/dev/turn-0.txt" "$T/dev/turn-2.txt" 2>/dev/null | wc -l | tr -d ' ')" "0 2"
+check "web loop: the persona's actions reach the driver, the end of the run does not" \
+  "$(jq -r 'select(.cmd == "act") | .type' "$T/web/calls" | tr '\n' ' ')" "tap enter "
+check "web loop: what was done is in the persona's words" \
+  "$(cut -f4 "$R/actions.log" 2>/dev/null | tr '\n' '|')" \
+  "stuknięcie w (100, 200) — otworzyło się okno przeglądarki (opis przy następnym ekranie)|Enter: okno przeglądarki zatwierdzone (OK)|done|"
+check "web loop: the reset, the persona's profile and back, the screenshots and the video go through the driver" \
+  "$(jq -r '.cmd' "$T/web/calls" | grep -xE 'context_new|start|profile|shot|video_start|video_stop' | uniq | tr '\n' ' ')$(jq -c 'select(.cmd == "profile") | [(.font_scale * 10 | round), .dark]' "$T/web/calls" | tr '\n' ' ')" \
+  "context_new start profile start video_start shot video_stop profile [13,true] [10,false] "
+check "web loop: summary.json" \
+  "$(jq -c '[.outcome, .outcome_reason, .steps, .verified, .tainted, .cost_usd]' "$R/summary.json" 2>/dev/null)" \
+  '["done","all set",3,"none",false,0.0400]'
+web_reset
+
 
 # --- the isolation check, against a stand-in CLI -----------------------------------------------
 
@@ -740,6 +1493,32 @@ check "isolation: a persona call that returns the canary fails the check" \
   "$rc $(grep -c '^- ❌ canary not leaked' "$APP/iso-leak/isolation.md" 2>/dev/null)" "1 1"
 check "isolation: the canary is removed from the repository afterwards" \
   "$(ls "$APP/persona-lab/runs/.isolation-canary.txt" 2>/dev/null | wc -l | tr -d ' ')" "0"
+check "isolation: the persona's system prompt has the platform's words, no key left" \
+  "$(grep -c '{{' "$APP/iso-out/system-prompt.md" 2>/dev/null) $(grep -c 'usability study of a mobile app' "$APP/iso-out/system-prompt.md" 2>/dev/null)" "0 1"
+
+# --- the web driver's own tests, when Node is here -----------------------------------------------
+#
+# The unit tests need node alone. The browser tests need the driver's one
+# dependency and its browser (cd engine/web && npm ci && npx playwright
+# install chromium); SELFTEST_SKIP_BROWSER=1 skips them.
+if command -v node >/dev/null 2>&1; then
+  node --test --test-reporter=tap "$DIR/web/test/unit.test.mjs" >"$T/web-unit.log" 2>&1
+  rc=$?
+  check "web: the Node unit tests pass (engine/web/test/unit.test.mjs)" "$rc $(grep -E '^# fail ' "$T/web-unit.log")" "0 # fail 0"
+  [ "$rc" = 0 ] || grep -E '^not ok|^# Subtest|ERR_|Error' "$T/web-unit.log" | head -n 20 | sed 's/^/      /'
+else
+  printf 'skipped: the Node unit tests of the web driver (no node on PATH)\n'
+fi
+if [ -n "${SELFTEST_SKIP_BROWSER:-}" ]; then
+  printf 'skipped: the browser tests of the web driver (SELFTEST_SKIP_BROWSER is set)\n'
+elif [ -d "$DIR/web/node_modules/playwright" ] && command -v npm >/dev/null 2>&1; then
+  (cd "$DIR/web" && npm test) >"$T/web-browser.log" 2>&1
+  rc=$?
+  check "web: the browser tests pass (cd engine/web && npm test)" "$rc" "0"
+  [ "$rc" = 0 ] || tail -n 30 "$T/web-browser.log" | sed 's/^/      /'
+else
+  printf 'skipped: the browser tests of the web driver (cd engine/web && npm ci && npx playwright install chromium)\n'
+fi
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

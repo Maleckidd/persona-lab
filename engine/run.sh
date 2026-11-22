@@ -1,5 +1,6 @@
 #!/bin/bash
-# persona-lab — persona-based usability testing on an Android emulator.
+# persona-lab — persona-based usability testing on an Android emulator or in a
+# web browser.
 #
 #   bash engine/run.sh <config-dir> [options]
 #
@@ -200,6 +201,12 @@ fi
 
 # --- 1. preflight -----------------------------------------------------------------
 
+# The exit traps come first: device_check may start a driver process (the web
+# driver's browser), and from then on any exit a shell can trap must stop it.
+# Before device_check, the trap's restore and release have nothing to do (on
+# Android, a profile a killed session left behind stays in its file for the
+# recovery below, or for the next session).
+device_exit_traps
 device_check
 log "device $(device_name) ${DEV_W}x${DEV_H}, screenshots ${SHOT_WIDTH}x${SHOT_HEIGHT}"
 # A session that died without a trap (kill -9, a host that went down) left the
@@ -207,7 +214,6 @@ log "device $(device_name) ${DEV_W}x${DEV_H}, screenshots ${SHOT_WIDTH}x${SHOT_H
 # before anything touches the app; from here on, any exit a shell can trap
 # does it.
 device_profile_recover
-device_exit_traps
 command -v ffmpeg >/dev/null || log "WARNING: ffmpeg missing — no compact video"
 if [ -n "${BUILD_CMD:-}" ]; then
   log "build: $BUILD_CMD"

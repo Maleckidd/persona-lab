@@ -15,7 +15,10 @@ adbs() { adb -s "$ANDROID_SERIAL" "$@"; }
 # device_check — the configured device is connected; sets DEV_W/DEV_H and
 # SCALE (device pixels per screenshot pixel).
 device_check() {
-  adb devices | grep -q "^$ANDROID_SERIAL[[:space:]]*device" ||
+  # Here and below a pipeline from adb ends in `grep … >/dev/null`, not
+  # `grep -q`: -q quits at the first match, adb then dies of SIGPIPE on its
+  # next write, and under pipefail the whole test fails although it matched.
+  adb devices | grep "^$ANDROID_SERIAL[[:space:]]*device" >/dev/null ||
     die "device $ANDROID_SERIAL not connected — running: $(adb devices | sed -n '2,$p' | awk '{print $1}' | tr '\n' ' ')"
   local size
   size="$(adbs shell wm size | sed -n 's/.*: \([0-9]*x[0-9]*\).*/\1/p' | tail -1)"
@@ -28,6 +31,13 @@ device_check() {
 
 # device_name — how the logs name the device: its serial.
 device_name() { printf '%s\n' "$ANDROID_SERIAL"; }
+
+# device_release — device_check starts nothing on Android, so nothing to stop.
+device_release() { :; }
+
+# screen_notes — the screenshot shows everything on an Android screen (the
+# system's own dialogs and pickers included), so there is nothing to add.
+screen_notes() { :; }
 
 is_emulator() { case "$ANDROID_SERIAL" in emulator-*) return 0 ;; *) return 1 ;; esac; }
 
@@ -46,7 +56,7 @@ app_restart() { app_stop && app_start && app_wait_ready 90; }
 app_wait_ready() {
   local timeout="${1:-60}" i
   for i in $(seq 1 "$timeout"); do
-    if adbs shell dumpsys window | grep -q "mCurrentFocus=.*$APP_ID" &&
+    if adbs shell dumpsys window | grep "mCurrentFocus=.*$APP_ID" >/dev/null &&
       [ -n "$(ui_raw | grep -oE 'text="[^"]+"' | head -1)" ]; then
       sleep 1
       return 0
@@ -105,7 +115,7 @@ clipboard_set() {
   for i in 1 2 3 4 5 6; do
     adbs shell input tap "$((DEV_W / 2))" "$((DEV_H / 2))" </dev/null
     sleep 1.5
-    if ui_raw | grep -q 'COPIED'; then
+    if ui_raw | grep 'COPIED' >/dev/null; then
       ok=0
       break
     fi
@@ -294,11 +304,11 @@ tap_dev() { adbs shell input tap "$1" "$2" </dev/null; }
 # and the window resizes is dropped.
 keyboard_hide() {
   local i
-  adbs shell dumpsys input_method </dev/null | grep -q 'mInputShown=true' || return 0
+  adbs shell dumpsys input_method </dev/null | grep 'mInputShown=true' >/dev/null || return 0
   adbs shell input keyevent KEYCODE_BACK </dev/null
   for i in 1 2 3 4 5 6; do
     sleep 0.5
-    adbs shell dumpsys input_method </dev/null | grep -q 'mInputShown=true' || break
+    adbs shell dumpsys input_method </dev/null | grep 'mInputShown=true' >/dev/null || break
   done
   sleep 0.5
 }
@@ -412,7 +422,7 @@ perform_action() {
       # With the keyboard open, the lower part of the screen IS the keyboard:
       # a swipe there is glide typing and inserts words ("to", "to że to")
       # into the field. Swipe above it, as a person would.
-      if adbs shell dumpsys input_method </dev/null | grep -q 'mInputShown=true'; then
+      if adbs shell dumpsys input_method </dev/null | grep 'mInputShown=true' >/dev/null; then
         top=$((DEV_H * 15 / 100))
         bottom=$((DEV_H * 50 / 100))
       fi

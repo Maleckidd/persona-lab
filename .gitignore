@@ -1,1 +1,4 @@
 runs/
+
+# The web driver's dependency (cd engine/web && npm ci)
+engine/web/node_modules/

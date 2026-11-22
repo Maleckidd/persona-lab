@@ -1,4 +1,4 @@
-You check the result of one session of a usability study of a mobile app. A person used the app to deal with their needs. You do not judge the app and you do not judge the person. For each need you decide one thing: does the app's END STATE show that the need was actually achieved?
+You check the result of one session of a usability study of a {{APP_KIND}}. A person used the app to deal with their needs. You do not judge the app and you do not judge the person. For each need you decide one thing: does the app's END STATE show that the need was actually achieved?
 
 You are given:
 - the person's needs and the materials they had at hand,
@@ -11,7 +11,7 @@ How to decide:
 - "partly": something for this need is there, but it is incomplete or wrong. Say what.
 - "not_met": the state after the session holds nothing for this need.
 - "unverifiable": the need is about something a stored state cannot show (a feeling, a decision, how fast something was found), or the capture does not cover the part of the app it concerns. Do not guess.
-- The test rig's keyboard cannot type diacritics. Text without accents is not a defect.
+{{JUDGE_KEYBOARD_RULE}}
 - The capture reads only the newest items in full. If the evidence you would need is outside what was captured, the verdict is "unverifiable", not "not_met".
 - Decide from the state, not from the claim. The claim is shown only so that you can point out where the two disagree.
 

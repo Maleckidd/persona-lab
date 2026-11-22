@@ -1,0 +1,90 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dev-page-title</title>
+<style>
+  body { font: 14px/1.3 sans-serif; margin: 8px; }
+  @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } }
+  button, input, select, textarea { font: inherit; margin: 2px 0; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  #cover-box { position: relative; height: 24px; }
+  #cover { position: absolute; inset: 0; background: #c33; }
+</style>
+</head>
+<body>
+<h1 style="font-size: 18px; margin: 4px 0">Notes fixture</h1>
+<div class="row">
+  <button id="dev-save-id" class="dev-save-class" data-testid="dev-save-testid" title="dev-save-title"
+    onclick="document.getElementById('status').textContent = 'Saved'">Save note</button>
+  <span id="status">Not saved</span>
+  <button aria-label="Close menu" style="width: 32px; height: 28px"><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg></button>
+  <button id="star"><svg width="16" height="16" viewBox="0 0 16 16"><title>svg-title-dev</title><desc>svg-desc-dev</desc><metadata>svg-meta-dev</metadata><style>.cls-dev-1 { fill: #c90; }</style><script>/* svg-script-dev */</script><circle class="cls-dev-1" cx="8" cy="8" r="6"/></svg><svg width="22" height="16"><text x="2" y="13" font-size="12">Go</text></svg>Star</button>
+</div>
+<p style="display: none">Hidden text</p>
+<p style="visibility: hidden; margin: 0">Invisible text</p>
+<p style="opacity: 0; margin: 0">Transparent text</p>
+<div id="cover-box"><span>Covered text</span><div id="cover"></div></div>
+<div class="row">
+  <input id="prefilled" value="Prefilled value" size="14">
+  <input id="search" placeholder="Search notes" size="12">
+</div>
+<textarea id="note" rows="2" cols="30"></textarea>
+<div class="row">
+  <a id="to-page2" href="page2.html">Go to page two</a>
+  <a id="to-tab" href="page2.html" target="_blank">Open help in a tab</a>
+  <a id="to-out" href="https://example.com/">External site</a>
+  <a id="to-redir" href="/redirect">Sign in elsewhere</a>
+</div>
+<div class="row">
+  <button id="ask-confirm" onclick="document.getElementById('answer').textContent = confirm('Delete this note?') ? 'confirmed' : 'cancelled'">Delete note</button>
+  <button id="ask-prompt" onclick="var v = prompt('Your name?', 'Ala Kowalska'); document.getElementById('answer').textContent = 'prompt: ' + v">Ask name</button>
+  <button id="ask-alert" onclick="alert('Saved!'); document.getElementById('answer').textContent = 'alerted'">Show alert</button>
+  <span id="answer">no answer</span>
+</div>
+<div class="row">
+  <button id="count-up" onclick="var n = Number(localStorage.getItem('n') || 0) + 1; localStorage.setItem('n', n); showCount()">Count up</button>
+  <span id="count"></span>
+  <button id="open-form" onclick="document.getElementById('form-dlg').showModal()">Open form</button>
+  <button id="open-report" onclick="var w = window.open('about:blank'); setTimeout(function () { w.location = '/page2.html'; }, 800)">Open report</button>
+</div>
+<dialog id="form-dlg">
+  <p>Pick a size</p>
+  <select id="size" onchange="document.getElementById('size-out').textContent = 'size: ' + this.value">
+    <option value="small">Small</option>
+    <option value="large">Large</option>
+  </select>
+  <span id="size-out">size: none</span>
+</dialog>
+<div class="row">
+  <select id="fruit" onchange="document.getElementById('fruit-out').textContent = 'fruit: ' + this.value">
+    <option value="apple">Apple</option>
+    <option value="banana">Banana</option>
+    <option value="cherry">Cherry</option>
+  </select>
+  <span id="fruit-out">fruit: none</span>
+  <input id="when" type="date">
+</div>
+<textarea id="paste-here" rows="1" cols="20" placeholder="Paste here"></textarea>
+<input id="trap" size="10" placeholder="Stops at 3" oninput="if (this.value.length === 3) alert('Three!')">
+<div class="row">
+  <span id="theme"></span>
+  <span id="width"></span>
+  <span id="lang"></span>
+</div>
+<div style="height: 1500px"></div>
+<p>Below the fold</p>
+<script>
+  function showCount() { document.getElementById('count').textContent = 'count: ' + (localStorage.getItem('n') || 0); }
+  function showEnv() {
+    document.getElementById('theme').textContent = 'theme: ' + (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.getElementById('width').textContent = innerWidth < 360 ? 'narrow' : 'wide';
+    document.getElementById('lang').textContent = 'lang: ' + navigator.language;
+  }
+  showCount();
+  showEnv();
+  addEventListener('resize', showEnv);
+</script>
+</body>
+</html>

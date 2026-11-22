@@ -32,6 +32,28 @@ load_config() {
   : "${APP_REPO:?config.sh must set APP_REPO}"
   PLATFORM="${PLATFORM:-android}"
   [ "$PLATFORM" != android ] || : "${ANDROID_SERIAL:?config.sh must set ANDROID_SERIAL}"
+  if [ "$PLATFORM" = web ]; then
+    # On web APP_ID only names the app in the logs; APP_URL is where it runs.
+    # The server must already be up: nothing here starts or stops it.
+    : "${APP_URL:?config.sh must set APP_URL (PLATFORM=web)}"
+    case "$APP_URL" in
+      http://?* | https://?*) ;;
+      *) die "APP_URL must be an http:// or https:// URL, not '$APP_URL'" ;;
+    esac
+    WEB_VIEWPORT="${WEB_VIEWPORT:-phone}"
+    case "$WEB_VIEWPORT" in
+      phone) ;;
+      desktop) SHOT_WIDTH="${SHOT_WIDTH:-1280}" ;;
+      *) die "WEB_VIEWPORT must be phone or desktop, not '$WEB_VIEWPORT'" ;;
+    esac
+    # Extra origins a top-level navigation may reach (a sign-in provider).
+    WEB_ALLOWED_ORIGINS="${WEB_ALLOWED_ORIGINS:-}"
+    WEB_HEADED="${WEB_HEADED:-0}"
+    WEB_TYPE_DELAY_MS="${WEB_TYPE_DELAY_MS:-60}"
+    WEB_START_TIMEOUT="${WEB_START_TIMEOUT:-60}"
+    # Run in APP_REPO; the first line it prints is the app's version.
+    APP_VERSION_CMD="${APP_VERSION_CMD:-}"
+  fi
   APP_NAME="${APP_NAME:-$APP_ID}"
   APP_LANGUAGES="${APP_LANGUAGES:-en}"
   STATES="${STATES:-fresh}"
@@ -84,6 +106,71 @@ load_config() {
   if grep -q 'PERSONA-LAB-TEMPLATE' "$BRIEF_FILE"; then
     die "$BRIEF_FILE is still the template — write the brief first"
   fi
+  platform_terms
+}
+
+# platform_terms — exports the T_* words the prompts use to name the platform
+# (the kind of app, where the person uses it, what they read before, the rig's
+# limits), by PLATFORM and WEB_VIEWPORT (empty means phone). Exported, so
+# every render has them, a driver loaded or not. The Android words are the
+# prompts' original text, byte for byte. Empty ones are exported too, so that
+# their {{KEY}} is replaced.
+platform_terms() {
+  if [ "${PLATFORM:-android}" = web ]; then
+    T_APP_KIND="web app"
+    T_LISTING="description"
+    T_LISTING_WHEN="opening it"
+    T_LISTING_TAG="app-description"
+    T_LISTING_CAPS="APP DESCRIPTION"
+    T_LISTING_HEADING="Obietnice opisu aplikacji"
+    T_KEYBOARD_RULE='- Typing goes through a test keyboard that types every character as given, diacritics included. There is no on-screen keyboard on the test screen, so a field you type into is not covered by one. To put in what you have copied, use the "paste" action.'
+    T_SYSTEM_RULE='- Some things the browser shows outside the page are not on the screenshot: a message box (alert, confirmation, a question with a field) and the lists or date pickers some form fields open. When one is open you are told in words what it says and how to answer it. That is the test rig, NOT the app: do not report that it is missing from the screenshot.'
+    T_LIMITS_RULE='- The test rig cannot switch to other apps, take photos, upload files, or open links that lead outside the app (you are told when a link does). There is no address bar. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
+    T_MATERIALS_LIMIT="Remember the test can only type and paste, not take photos, upload files or switch apps."
+    T_JUDGE_KEYBOARD_RULE="- The test rig types every character as given, diacritics included."
+    T_RIG_WHERE="in a Chromium browser driven by Playwright"
+    T_RIG_EXTRA=' A turn whose action ends with "[rig]" hit what this rig cannot show (a list or date picker the browser opens outside the page): a problem that rests only on it is an artifact; list it there too.'
+    T_BACK_NOTE="(the browser's Back)"
+    T_EXTRA_ACTIONS='- {"type": "paste"}    (paste what you have copied into the field that has focus)'
+    if [ "${WEB_VIEWPORT:-phone}" = desktop ]; then
+      T_USING_ON="in the web browser on your own computer"
+      T_SCREEN="your browser window"
+      T_HANDS="the mouse"
+      T_ON_DEVICE="on the computer"
+      T_DEVICE_NOUN="computer"
+    else
+      T_USING_ON="in the web browser on your own phone"
+      T_SCREEN="your phone screen"
+      T_HANDS="your fingers"
+      T_ON_DEVICE="on the phone"
+      T_DEVICE_NOUN="phone"
+    fi
+  else
+    T_APP_KIND="mobile app"
+    T_USING_ON="on your own Android phone"
+    T_LISTING="store listing"
+    T_LISTING_WHEN="installing"
+    T_LISTING_TAG="store-listing"
+    T_LISTING_CAPS="STORE LISTING"
+    T_LISTING_HEADING="Obietnice opisu ze sklepu"
+    T_SCREEN="your phone screen"
+    T_HANDS="your fingers"
+    T_ON_DEVICE="on the phone"
+    T_DEVICE_NOUN="phone"
+    T_KEYBOARD_RULE='- Typing goes through a test keyboard that cannot produce Polish diacritics (ą, ę, ł…) or other non-ASCII characters; they are typed without accents. This is a limitation of the test rig, NOT of the app. Do not report it.'
+    T_SYSTEM_RULE='- Banners, tips and pop-ups from the phone'"'"'s keyboard or system (e.g. "keyboard size updated", "see more features") belong to the phone, not to the app. Dismiss or ignore them; do not report them.'
+    T_LIMITS_RULE='- The test rig cannot switch to other apps, take photos, or open links outside the app. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
+    T_MATERIALS_LIMIT="Remember the test can only type, not take photos or switch apps."
+    T_JUDGE_KEYBOARD_RULE="- The test rig's keyboard cannot type diacritics. Text without accents is not a defect."
+    T_RIG_WHERE="on an Android emulator"
+    T_RIG_EXTRA=""
+    T_BACK_NOTE="(the phone's system Back)"
+    T_EXTRA_ACTIONS=""
+  fi
+  export T_APP_KIND T_USING_ON T_LISTING T_LISTING_WHEN T_LISTING_TAG T_LISTING_CAPS \
+    T_LISTING_HEADING T_SCREEN T_HANDS T_ON_DEVICE T_DEVICE_NOUN T_KEYBOARD_RULE \
+    T_SYSTEM_RULE T_LIMITS_RULE T_MATERIALS_LIMIT T_JUDGE_KEYBOARD_RULE T_RIG_WHERE \
+    T_RIG_EXTRA T_BACK_NOTE T_EXTRA_ACTIONS
 }
 
 # strip_preamble <file> — drops what a model said before the document it was

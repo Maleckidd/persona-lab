@@ -13,7 +13,8 @@
 # cap, the gestures a persona does not use, and the outcome — which the engine
 # checks against the app's real end state instead of taking the persona's word.
 #
-# Source after common.sh, device.sh, report.sh and verify.sh.
+# Source after common.sh, report.sh and verify.sh; the driver (device.sh) is
+# loaded after load_config and must be in place before run_persona.
 
 # persona_actions <persona-json> — the action list shown to the persona, minus
 # the gestures in its "avoids" (long_press, swipe). A person who never
@@ -27,8 +28,10 @@ persona_actions() {
   case "$avoid" in *" swipe "*) ;; *) printf '%s\n' '- {"type": "swipe", "x1": 270, "y1": 900, "x2": 270, "y2": 300}' ;; esac
   printf '%s\n' \
     '- {"type": "scroll", "direction": "down"}   (or "up")' \
-    '- {"type": "type", "text": "text to type into the field that has focus"}' \
-    '- {"type": "back"}     (the phone'"'"'s system Back)' \
+    '- {"type": "type", "text": "text to type into the field that has focus"}'
+  [ -z "${T_EXTRA_ACTIONS:-}" ] || printf '%s\n' "$T_EXTRA_ACTIONS"
+  printf '%s\n' \
+    '- {"type": "back"}     '"$T_BACK_NOTE" \
     '- {"type": "enter"}    (Enter on the keyboard)' \
     '- {"type": "wait"}     (wait for the screen to change)' \
     '- {"type": "done", "reason": "..."}     (you have dealt with all your needs, successfully or not, and stop using the app)' \
@@ -132,7 +135,7 @@ run_persona() {
 
   while [ "$step" -lt "$max_steps" ]; do
     step=$((step + 1))
-    local sid shot hints prompt reply json action did rc c t_start t_reply think allow calls act
+    local sid shot hints notes prompt reply json action did rc c t_start t_reply think allow calls act
     sid="$(printf 'shot-%03d' "$step")"
     shot="$out/shots/$sid.png"
     t_start="$(date +%s)"
@@ -148,6 +151,8 @@ run_persona() {
       break
     fi
     hints="$(ui_hints)"
+    # What the screenshot cannot show (a browser message box, a native picker).
+    notes="$(screen_notes)"
 
     prompt="TURN $step of at most $max_steps."
     if [ -n "$history" ]; then
@@ -161,7 +166,11 @@ $history"
 $feedback"
     prompt="$prompt
 
-Below is your phone screen now ($sid, ${SHOT_WIDTH}x${SHOT_HEIGHT} px)."
+Below is $T_SCREEN now ($sid, ${SHOT_WIDTH}x${SHOT_HEIGHT} px)."
+    if [ -n "$notes" ]; then
+      prompt="$prompt
+$notes"
+    fi
     if [ -n "$hints" ]; then
       prompt="$prompt
 Texts visible on the screen with their positions [x1,y1 - x2,y2] (aiming aid only):

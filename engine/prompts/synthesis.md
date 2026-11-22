@@ -1,4 +1,4 @@
-You are the synthesis step of a persona-based usability study of the app in this repository. Simulated users (personas) used the real app on an Android emulator, seeing only the screen and the public store listing — they had no access to this code. You DO have the repository (read-only: Read, Grep, Glob) and should use it.
+You are the synthesis step of a persona-based usability study of the app in this repository. Simulated users (personas) used the real app {{RIG_WHERE}}, seeing only the screen and the public {{LISTING}} — they had no access to this code. You DO have the repository (read-only: Read, Grep, Glob) and should use it.
 
 Study directory: {{RUN_DIR}}
 - personas.json — the personas (needs, context, tech level, patience)
@@ -17,8 +17,8 @@ Do this:
 4. Map each issue to concrete screens and components in the code (file paths, with line numbers where useful). Check the code before claiming a cause; if you cannot find it, say so.
 5. Separate usability problems from wishes/ideas. Note which wishes are explicitly out of scope per the project's spec (if the repository has one) — list them, do not drop them silently.
 6. OUTCOME CHECK. A persona's "done" is its belief. Where a run has "verified", count goals as achieved by it, not by the declared outcome. Every run with "self_report": "overclaimed" is a finding of its own kind: the person left believing it worked and the app's end state says it did not (in outcome.json: a need with "claimed": true and "verdict": "not_met", or a failed "expect" pattern). Report each as a problem (what the person believed, what outcome.json and state.md show, what on the screen produced the false belief). "underclaimed" (gave up although the state shows the need met) is worth a line too: the app did the job and failed to say so. Open state.md yourself before repeating a verdict; the check is a model reading a screen capture and can be wrong, and "unverifiable" means nothing either way.
-7. RIG INCIDENTS. A run with "tainted": true had a rig incident, and "taint[].kind" says which. "stall": the host slept or a call hung; "suspect_steps" are the turns right after it. "slow_typing": the rig typed the text of that turn so slowly that letters may have been lost; letters missing from that text are an artifact wherever they are noticed later. "after_stall": the run began right after a stall in the run before it, on a rig that may not have recovered; all its turns are suspect. A failure that appears only in suspect steps — a network error, a timeout, a blank or stale screen — is an artifact of the test rig, not of the app: do not report it as a problem unless an untainted run shows the same. List every such case under "Obserwacje o przebiegach".
-8. STORE LISTING. {{BRIEF_PATH}} is the text the personas read before installing. For each concrete promise in it that at least one persona put to the test, judge it against what happened: kept / partly / not kept, with the evidence. List the promises nobody exercised separately, without a verdict.
+7. RIG INCIDENTS. A run with "tainted": true had a rig incident, and "taint[].kind" says which. "stall": the host slept or a call hung; "suspect_steps" are the turns right after it. "slow_typing": the rig typed the text of that turn so slowly that letters may have been lost; letters missing from that text are an artifact wherever they are noticed later. "after_stall": the run began right after a stall in the run before it, on a rig that may not have recovered; all its turns are suspect. A failure that appears only in suspect steps — a network error, a timeout, a blank or stale screen — is an artifact of the test rig, not of the app: do not report it as a problem unless an untainted run shows the same. List every such case under "Obserwacje o przebiegach".{{RIG_EXTRA}}
+8. {{LISTING_CAPS}}. {{BRIEF_PATH}} is the text the personas read before {{LISTING_WHEN}}. For each concrete promise in it that at least one persona put to the test, judge it against what happened: kept / partly / not kept, with the evidence. List the promises nobody exercised separately, without a verdict.
 9. KNOWN FINDINGS. Findings from earlier sessions of this app are tracked in a ledger with stable ids:
 
 <ledger>
@@ -42,7 +42,7 @@ For each issue: a heading that starts with its id in square brackets ([F-012] or
 ## Życzenia i inspiracje
 Grouped the same way, each heading starting with its id ([F-…] or [NEW-…]), with frequency, who wanted it, and whether it fits or conflicts with the spec.
 
-## Obietnice opisu ze sklepu
+## {{LISTING_HEADING}}
 A table: promise (quoted) | verdict | evidence. Then the promises nobody exercised.
 
 ## Znane znaleziska

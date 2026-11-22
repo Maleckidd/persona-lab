@@ -39,9 +39,9 @@ the engine.
 
 `PLATFORM` in `config.sh` picks the device driver, `engine/lib/driver-<platform>.sh`.
 `android` (adb) is the default and so far the only one. The hook helpers
-(`app_*`, `ui_nodes`/`ui_texts`/`ui_collect`, `tap_dev`, `keyboard_hide`,
-`clipboard_set`, `gallery_*`) belong to every driver; `adbs` belongs to the
-Android driver only.
+(`app_*`, `ui_nodes`/`ui_collect`, `tap_dev`, `keyboard_hide`,
+`clipboard_set`, `gallery_*`) belong to every driver, and `ui_texts` is shared
+by all of them; `adbs` belongs to the Android driver only.
 
 `bash engine/selftest.sh` checks the engine's own logic (rig incidents, outcome
 verdicts, the evidence rule, the ledger, the comparison, the seeded score, the

@@ -11,6 +11,23 @@ ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"   # PLATFORM=android
 BUILD_CMD="${BUILD_CMD:-}"   # optional, run in APP_REPO before the session
 APK="${APK:-}"               # optional, PLATFORM=android, installed with adb install -r
 
+# PLATFORM=web: the app in Chromium, driven by Playwright (engine/web: run
+# `npm ci && npx playwright install chromium` there once; needs node 20+ and
+# curl). APP_ID then only names the app in the logs; ANDROID_SERIAL and APK
+# are not used. The app's server must already be running: the engine neither
+# starts nor stops it (BUILD_CMD still runs first).
+# APP_URL="http://127.0.0.1:5173/"   # required: http or https
+# WEB_VIEWPORT=phone                 # phone (Pixel 7, touch) | desktop (1280x720, mouse)
+# SHOT_WIDTH=540                     # default 540 on phone, 1280 on desktop
+# WEB_ALLOWED_ORIGINS=""             # extra origins (scheme://host[:port]) the page may
+#                                    # reach, e.g. a sign-in provider. Any other one is
+#                                    # refused, whether a link, a new tab or a server
+#                                    # redirect leads there: the page is taken back
+# WEB_HEADED=0                       # 1 shows the browser window
+# WEB_TYPE_DELAY_MS=60               # typing pace, per character
+# WEB_START_TIMEOUT=60               # seconds the browser may take to start
+# APP_VERSION_CMD=""                 # run in APP_REPO; its first line is the version
+
 APP_LANGUAGES="en"           # personas' languages; app UI set via per-app locale
 
 STATES="fresh"
@@ -19,6 +36,9 @@ STATE_PERSONA_fresh="You have just installed the app from the store and are open
 
 # reset_app <state> <lang> — known state, app launched. Engine helpers:
 # app_stop, app_clear, app_set_locale <bcp47>, app_start, adbs <adb args…> (android only).
+# On web app_clear is a fresh browser context (cookies, localStorage and
+# IndexedDB gone), app_stop closes the pages and keeps the storage, and
+# app_start opens APP_URL; the same reset_app works unchanged.
 reset_app() {
   case "$1" in
     fresh) app_stop; app_clear; app_set_locale "$2"; app_start ;;
@@ -56,12 +76,26 @@ reset_app() {
 #   keyboard_hide       closes the keyboard if it is up; call it before a tap or
 #                       a swipe on a screen whose field takes focus by itself
 #
+# On web (CSS px instead of device pixels) two more helpers read the app
+# directly, and clipboard_set feeds the persona's "paste" action:
+#   web_eval <js-expression>   evaluates it in the page; a string as it is,
+#                              anything else as JSON
+#   web_goto <path-or-url>     opens it, resolved against APP_URL
+# gallery_add and gallery_clear fail on web: there is no photo gallery.
+#
 # capture_state() {
 #   app_stop
 #   adbs shell am start -W -a android.intent.action.VIEW -d "myapp://items" "$APP_ID" >/dev/null 2>&1 </dev/null
 #   app_wait_ready 60 || return 1
 #   printf '# Items\n\n'
 #   ui_collect 4
+# }
+#
+# The same on web, from the app's own storage:
+# capture_state() {
+#   app_stop && app_start && app_wait_ready 60 || return 1
+#   printf '# Items\n\n'
+#   web_eval 'JSON.parse(localStorage.getItem("items") || "[]").map(i => "- " + i.title).join("\n")'
 # }
 JUDGE_OUTCOME=1              # 0: no judge call; "expect" patterns are still checked
 

@@ -56,3 +56,28 @@ jobs:
         run: bash --version | head -1; jq --version; perl --version | sed -n 2p
       - name: Run the selftest
         run: bash engine/selftest.sh
+
+  web-driver:
+    # The web driver's Node process against a real Chromium: its unit and
+    # browser tests, then the shell side end to end on the fixture pages.
+    name: web driver (Playwright, Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: engine/web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: engine/web/package-lock.json
+      - name: Install the driver's dependency
+        run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Unit and browser tests
+        run: npm test
+      - name: The shell side, end to end
+        run: bash test/bash-smoke.sh
