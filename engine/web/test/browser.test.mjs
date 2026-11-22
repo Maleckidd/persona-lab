@@ -422,7 +422,9 @@ test('date: a date field is filled with what is typed', async () => {
   const k = 540 / 412;
   const r = ok(await phone.call({ cmd: 'act', type: 'tap', x: Math.round(at[0] * k), y: Math.round(at[1] * k), persona: true }));
   assert.equal(r.picker, 'date');
-  assert.deepEqual(ok(await phone.call({ cmd: 'notes', persona: true })).picker, { type: 'date' });
+  // The example is today by the page's own clock, not a fixed date.
+  const today = await evalIn(phone, "(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })()");
+  assert.deepEqual(ok(await phone.call({ cmd: 'notes', persona: true })).picker, { type: 'date', example: today });
   assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: '2026-11-21', persona: true })).filled, true);
   assert.equal(await evalIn(phone, "document.getElementById('when').value"), '2026-11-21');
 });
@@ -434,6 +436,57 @@ test('paste: the clipboard set by a hook goes into the focused field', async () 
   const r = ok(await phone.call({ cmd: 'act', type: 'paste', persona: true }));
   assert.equal(r.pasted, undefined);
   assert.equal(await evalIn(phone, "document.getElementById('paste-here').value"), 'Kopiuj ąę');
+});
+
+test('paste: a fresh context forgets the clipboard', async () => {
+  await fresh(phone);
+  ok(await phone.call({ cmd: 'clipboard', text: 'Kopiuj ąę' }));
+  await fresh(phone); // context_new
+  await tapText(phone, 'Paste here');
+  const r = ok(await phone.call({ cmd: 'act', type: 'paste', persona: true }));
+  assert.equal(r.pasted, false);
+  assert.equal(await evalIn(phone, "document.getElementById('paste-here').value"), '');
+});
+
+test('date: text the field cannot hold is answered with today as the example, and the field is left as it was', async () => {
+  await fresh(phone);
+  const today = await evalIn(phone, "(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })()");
+  const tapField = async () => {
+    const at = await evalIn(phone, "(() => { const r = document.getElementById('when').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+    const k = 540 / 412;
+    ok(await phone.call({ cmd: 'act', type: 'tap', x: Math.round(at[0] * k), y: Math.round(at[1] * k), persona: true }));
+  };
+  for (const bad of ['next Friday', '15/01/2026']) {
+    await tapField();
+    const r = ok(await phone.call({ cmd: 'act', type: 'type', text: bad, persona: true }));
+    assert.equal(r.filled, false, bad);
+    assert.equal(r.example, today);
+    assert.equal(await evalIn(phone, "document.getElementById('when').value"), '');
+  }
+  await tapField();
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: today, persona: true })).filled, true);
+  assert.equal(await evalIn(phone, "document.getElementById('when').value"), today);
+  // a field that holds a date keeps it when the text is refused
+  await tapField();
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: 'next Friday', persona: true })).filled, false);
+  assert.equal(await evalIn(phone, "document.getElementById('when').value"), today);
+  // the same value in another form is accepted, not refused as unchanged
+  await evalIn(phone, "(() => { const c = document.createElement('input'); c.type = 'color'; c.id = 'col'; c.value = '#ff0000'; c.style.cssText = 'position:fixed;top:110px;left:10px;width:200px;height:40px;z-index:9'; const d = document.createElement('input'); d.type = 'datetime-local'; d.id = 'dt'; d.value = '2026-01-15T14:30'; d.style.cssText = 'position:fixed;top:160px;left:10px;width:300px;height:40px;z-index:9'; document.body.append(c, d); return 1; })()");
+  const kk = 540 / 412;
+  ok(await phone.call({ cmd: 'act', type: 'tap', x: Math.round(110 * kk), y: Math.round(130 * kk), persona: true }));
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: '#FF0000', persona: true })).filled, true);
+  assert.equal(await evalIn(phone, "document.getElementById('col').value"), '#ff0000');
+  ok(await phone.call({ cmd: 'act', type: 'tap', x: Math.round(160 * kk), y: Math.round(180 * kk), persona: true }));
+  assert.equal(ok(await phone.call({ cmd: 'act', type: 'type', text: '2026-01-15T14:30:00', persona: true })).filled, true);
+  assert.equal(await evalIn(phone, "document.getElementById('dt').value"), '2026-01-15T14:30');
+  // a time field
+  await evalIn(phone, "(() => { const t = document.createElement('input'); t.type = 'time'; t.id = 'at'; t.style.cssText = 'position:fixed;top:60px;left:10px;width:200px;height:40px;z-index:9'; document.body.appendChild(t); return 1; })()");
+  const k = 540 / 412;
+  ok(await phone.call({ cmd: 'act', type: 'tap', x: Math.round(110 * k), y: Math.round(80 * k), persona: true }));
+  const rt = ok(await phone.call({ cmd: 'act', type: 'type', text: 'noon', persona: true }));
+  assert.equal(rt.filled, false);
+  assert.match(rt.example, /^\d\d:\d\d$/);
+  assert.equal(await evalIn(phone, "document.getElementById('at').value"), '');
 });
 
 test('locale: the page sees the language set', async () => {

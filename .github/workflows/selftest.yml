@@ -59,7 +59,8 @@ jobs:
 
   web-driver:
     # The web driver's Node process against a real Chromium: its unit and
-    # browser tests, then the shell side end to end on the fixture pages.
+    # browser tests, then the shell side end to end on the fixture pages and the
+    # demo app's config on the demo app.
     name: web driver (Playwright, Chromium)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -81,3 +82,6 @@ jobs:
         run: npm test
       - name: The shell side, end to end
         run: bash test/bash-smoke.sh
+      - name: The demo app and its config, end to end
+        working-directory: .
+        run: bash examples/web-demo/check.sh

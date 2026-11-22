@@ -267,7 +267,9 @@ ui_hints() {
 
 # screen_notes — what the browser shows outside the page, so not on the
 # screenshot: a message box (alert, confirm, prompt) or a native picker. In
-# English, for the turn prompt; nothing when there is none.
+# English, for the turn prompt; nothing when there is none. A date-like picker's
+# example is the driver's (today, from the page's clock); the fixed one below
+# is only for a driver that does not give it.
 screen_notes() {
   local r
   [ -n "${WEB_DIR:-}" ] || return 0
@@ -291,7 +293,7 @@ screen_notes() {
         ({date: ["A date picker", "2026-11-21"], time: ["A time picker", "14:30"],
           "datetime-local": ["A date and time picker", "2026-11-21T14:30"], month: ["A month picker", "2026-11"],
           week: ["A week picker", "2026-W47"], color: ["A colour picker", "#336699"]}[.type] // ["A picker", "the value"]) as $p |
-        "\($p[0]) is open (the browser shows it outside the page, so it is not on the screenshot). To set it, type the value the way this example is written: {\"type\": \"type\", \"text\": \"\($p[1])\"}; {\"type\": \"back\"} closes it."
+        "\($p[0]) is open (the browser shows it outside the page, so it is not on the screenshot). To set it, type the value the way this example is written: {\"type\": \"type\", \"text\": \"\(.example // $p[1])\"}; {\"type\": \"back\"} closes it."
       end)' <<<"$r"
 }
 

@@ -191,3 +191,30 @@ export function focusedValue() {
   if (el.isContentEditable) return el.textContent;
   return null;
 }
+
+// pickerExample({ type, now }) — a value for a date-like input type in the
+// format the input itself takes, from the browser's local clock (now: a
+// timestamp in ms, for tests; the clock when absent): date YYYY-MM-DD, time
+// HH:MM, datetime-local YYYY-MM-DDTHH:MM, month YYYY-MM, week YYYY-Www,
+// color a fixed #336699. null for any other type. It runs in the page, so it
+// stands alone.
+export function pickerExample({ type, now }) {
+  const d = now === undefined || now === null ? new Date() : new Date(now);
+  const p = (n) => String(n).padStart(2, '0');
+  const month = `${d.getFullYear()}-${p(d.getMonth() + 1)}`;
+  const date = `${month}-${p(d.getDate())}`;
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  if (type === 'date') return date;
+  if (type === 'time') return time;
+  if (type === 'datetime-local') return `${date}T${time}`;
+  if (type === 'month') return month;
+  if (type === 'week') {
+    // ISO 8601: the week belongs to the year of its Thursday.
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+    const jan1 = Date.UTC(t.getUTCFullYear(), 0, 1);
+    return `${t.getUTCFullYear()}-W${p(Math.ceil(((t.getTime() - jan1) / 86400000 + 1) / 7))}`;
+  }
+  if (type === 'color') return '#336699';
+  return null;
+}

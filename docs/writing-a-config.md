@@ -15,6 +15,7 @@ This repository:
 |---|---|
 | `engine/` | the tool: `run.sh`, `verify-isolation.sh`, `selftest.sh`, `lib/`, `prompts/`, `templates/`. It never names an app |
 | `examples/keeptaste/` | the configs of the app it was built on, as a snapshot (below) |
+| `examples/web-demo/` | a small web app and a ready `PLATFORM=web` config, runnable from this repository |
 | `integrations/claude-code/` | the `/persona-test` command for Claude Code |
 
 The app's repository, by the convention the defaults follow:
@@ -38,7 +39,8 @@ An app detail goes in the app's `config/config.sh` (or a hook there), never in
 the engine.
 
 `PLATFORM` in `config.sh` picks the device driver, `engine/lib/driver-<platform>.sh`.
-`android` (adb) is the default and so far the only one. The hook helpers
+`android` (adb) is the default; `web` (Chromium through Playwright) is the
+other, and `examples/web-demo/` is a config for it. The hook helpers
 (`app_*`, `ui_nodes`/`ui_collect`, `tap_dev`, `keyboard_hide`,
 `clipboard_set`, `gallery_*`) belong to every driver, and `ui_texts` is shared
 by all of them; `adbs` belongs to the Android driver only.

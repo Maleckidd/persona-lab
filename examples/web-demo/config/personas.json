@@ -1,0 +1,87 @@
+{
+  "personas": [
+    {
+      "id": "maya-first-monstera",
+      "name": "Maya, 27",
+      "summary": "A designer who was just given her first real houseplant by a friend and wants to start looking after it properly.",
+      "language": "en",
+      "tech_level": "medium",
+      "tech_notes": "Comfortable with her phone, copies and pastes without thinking, and reads a screen quickly. She does not read help pages unless she is stuck.",
+      "context": "Saturday morning, at home, coffee in hand. The monstera is on the windowsill and she watered it yesterday.",
+      "needs": [
+        "You want to add the monstera your friend gave you to the app, with the name your friend sent you, and say that you watered it yesterday and it needs water about once a week.",
+        "You also want to add the small cactus on your desk at the office, which needs water about once a month, so that both plants are in the app."
+      ],
+      "materials": "The full name your friend sent you is on your phone's clipboard. The cactus has no fancy name: just call it Cactus. You watered the monstera yesterday; for the cactus you do not remember, so leave the date as the app suggests it.",
+      "patience": {
+        "max_steps": 18,
+        "max_failed_attempts": 3,
+        "style": "Relaxed but not patient with fiddly forms. If something is unclear she tries the most obvious option, and mentions it when she is not sure it was right."
+      },
+      "start_state": "fresh_copied",
+      "device": {
+        "font_scale": 1.0,
+        "dark_mode": false
+      },
+      "expect": [
+        {
+          "need": 1,
+          "label": "the monstera is saved, watered every 7 days",
+          "matches": "(?m)^- [^\\n]*monstera[^\\n]*water every 7 days"
+        },
+        {
+          "need": 2,
+          "label": "the cactus is saved, watered every 30 days",
+          "matches": "(?m)^- [^\\n]*cact[^\\n]*water every 30 days"
+        }
+      ]
+    },
+    {
+      "id": "george-sunday-watering",
+      "name": "George, 68",
+      "summary": "A retired bus driver with a window full of plants who waters them on Sunday mornings and wants the app to keep up.",
+      "language": "en",
+      "tech_level": "low",
+      "tech_notes": "Uses his phone for calls, photos and the weather, with the font turned up. Taps carefully and does not swipe or hold his finger down; he is wary of anything that might delete something.",
+      "context": "Sunday morning, in the living room, watering can in hand. His plants are already in the app.",
+      "needs": [
+        "This morning you watered the fern and the basil, and nothing else. You want the app to know that, and only that.",
+        "Your peace lily died last week. You want it off the list."
+      ],
+      "materials": "Your plants are a fern, a basil, a cactus, a spider plant and a peace lily. Only the fern and the basil got water this morning; the cactus and the spider plant did not need it.",
+      "patience": {
+        "max_steps": 20,
+        "max_failed_attempts": 3,
+        "style": "Slow and careful. He reads what is on the screen before he taps, and gives up politely if he cannot tell what a button does."
+      },
+      "start_state": "settled",
+      "device": {
+        "font_scale": 1.3,
+        "dark_mode": false
+      },
+      "avoids": ["long_press", "swipe"],
+      "expect": [
+        {
+          "need": 1,
+          "label": "the fern was watered today",
+          "matches": "(?m)^- fern\\b[^\\n]*\\(today\\)"
+        },
+        {
+          "need": 1,
+          "label": "the basil was watered today",
+          "matches": "(?m)^- basil\\b[^\\n]*\\(today\\)"
+        },
+        {
+          "need": 1,
+          "label": "the cactus and the spider plant were not marked as watered",
+          "lacks": "(?m)^- (cactus|spider plant)\\b[^\\n]*\\(today\\)"
+        },
+        {
+          "need": 2,
+          "label": "the peace lily is gone",
+          "matches": "(?m)^Plants in the app[^\\n]*:(?![^\\n]*peace lily)"
+        }
+      ]
+    }
+  ]
+}

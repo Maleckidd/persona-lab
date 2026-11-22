@@ -100,6 +100,11 @@ not been timed as a whole: one persona run in the
 [seeded session](sample/seeded/summary.json) took 7–12 min and $0.17–0.66,
 and the persona generator and the synthesis come on top.
 
+To try it without an app of your own, [examples/web-demo/](examples/web-demo/README.md)
+is a small web app with a ready `PLATFORM=web` config that runs in this
+repository. Instead of an emulator, it needs node, curl and the Playwright
+install.
+
 `bash engine/selftest.sh` checks the engine's own logic — rig incidents,
 outcome verdicts, the evidence rule, the ledger, the comparison, the seeded
 score, the isolation check against a stand-in CLI, and whole persona runs
@@ -120,6 +125,7 @@ model.
 | [docs/focused-studies.md](docs/focused-studies.md) | studying one feature, with hand-written personas |
 | [docs/research-team.md](docs/research-team.md) | swapping the users for a simulated research team |
 | [examples/keeptaste/](examples/keeptaste/README.md) | the configs of the app this was built on |
+| [examples/web-demo/](examples/web-demo/README.md) | a small web app and a ready `PLATFORM=web` config that run from this repository |
 
 Simulated personas are not users. Nothing here measures demand, and a finding
 is a hypothesis about usability at the resolution of what a model can see in a

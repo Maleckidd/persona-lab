@@ -1,0 +1,23 @@
+{
+  "build": "Plant Diary 1.0.0, examples/web-demo/app — the defects are part of the demo app itself",
+  "defects": [
+    {
+      "id": "S1",
+      "screen": "the form for a new plant (and for editing one): how often to water",
+      "defect": "the field is labelled only \"Interval\" and its choices are bare numbers (1, 2, 3, 7, 14, 30) with no unit",
+      "symptom": "the user cannot tell days from weeks, hesitates, or picks 1 for \"once a week\" and gets a daily schedule"
+    },
+    {
+      "id": "S2",
+      "screen": "the plant list, and a plant's own screen",
+      "defect": "recording that one plant was watered is only an unlabelled water-drop icon on its row; the plant's own screen has no way to do it",
+      "symptom": "the user who watered one plant opens it, finds nothing to record it, edits the date by hand, uses the wrong button, or gives up"
+    },
+    {
+      "id": "S3",
+      "screen": "the plant list: the button at the top",
+      "defect": "the prominent \"Watered today\" button marks every plant as watered today, with no confirmation and no undo",
+      "symptom": "a user who watered one or two plants taps it and records all of them; reminders for the plants they did not water are silently pushed back"
+    }
+  ]
+}

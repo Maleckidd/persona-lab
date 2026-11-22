@@ -22,7 +22,7 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 import { normalizeText, formatHints, formatNodesTsv, shotToCss, profileViewport, navAllowed, pickOption, pngSize } from './lib/format.mjs';
-import { collectUnits, pickerAt, focusedValue } from './lib/collect.mjs';
+import { collectUnits, pickerAt, focusedValue, pickerExample } from './lib/collect.mjs';
 
 const log = (msg) => process.stderr.write(`[web-driver ${new Date().toISOString().slice(11, 19)}] ${msg}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -368,7 +368,13 @@ async function scroll(page, direction) {
 // instead and keeps it as the open picker: screen_notes says what is in it, and
 // the persona's next "type" chooses or fills.
 
-const EXAMPLE = { date: '2026-11-21', time: '14:30', 'datetime-local': '2026-11-21T14:30', month: '2026-11', week: '2026-W47', color: '#336699' };
+// exampleFor — a value the picker's type takes, from the page's own clock, so
+// the persona is shown today and not a date that has gone by.
+async function exampleFor(type) {
+  const page = S.page;
+  if (!page || page.isClosed()) return undefined;
+  return (await page.evaluate(pickerExample, { type }).catch(() => null)) ?? undefined;
+}
 
 async function closePicker() {
   const pk = S.picker;
@@ -404,11 +410,23 @@ async function pickerType(text) {
     await closePicker();
     return null;
   }
+  const typed = String(text ?? '').trim();
   try {
-    await pk.el.fill(String(text ?? '').trim(), { timeout: 5000 });
+    const before = await pk.el.inputValue().catch(() => '');
+    await pk.el.fill(typed, { timeout: 5000 });
+    // fill() does not throw on text a date-like input cannot hold: it leaves
+    // the field empty (or as it was). Read it back.
+    const after = await pk.el.inputValue().catch(() => typed);
+    // The same value written another way is accepted: a colour in another
+    // case, a time with a ":00" seconds part.
+    const norm = (v) => String(v).toLowerCase().replace(/:00$/, '');
+    if (typed !== '' && (after === '' || (after === before && norm(typed) !== norm(after)))) {
+      if (before !== '') await pk.el.fill(before, { timeout: 5000 }).catch(() => {});
+      throw new Error(`the field kept "${after}"`);
+    }
   } catch (e) {
     log(`a ${pk.type} field did not take the text: ${firstLine(e)}`);
-    return { filled: false, example: EXAMPLE[pk.type] };
+    return { filled: false, example: await exampleFor(pk.type) };
   }
   await closePicker();
   return { filled: true };
@@ -672,8 +690,11 @@ async function hints(q) {
 
 async function notes() {
   let picker = null;
-  if (S.picker) {
+  // With a message box open the page is blocked: nothing is evaluated in it.
+  if (S.picker && !S.dialog) {
     picker = { type: S.picker.type };
+    const example = await exampleFor(S.picker.type);
+    if (example !== undefined) picker.example = example;
     if (S.picker.type === 'select') {
       const opts = await pickerOptions(S.picker.el).catch(() => []);
       picker.options = opts.filter((o) => !o.disabled).map((o) => ({ label: o.label, selected: o.selected }));
@@ -822,6 +843,25 @@ async function gotoUrl(q) {
   return {};
 }
 
+// clearClipboard — forgets what a hook put on the clipboard. Chromium keeps
+// one clipboard for the whole browser, not one per context, so the text would
+// outlive the context it was set for: a short-lived blank page on the app's
+// origin (answered here, nothing is fetched) empties it.
+async function clearClipboard() {
+  S.clipboard = '';
+  let p = null;
+  try {
+    p = await newPage();
+    await p.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>.</title>' }));
+    await p.goto(new URL('/', APP_URL).href, { waitUntil: 'load', timeout: 15000 });
+    await p.evaluate(() => navigator.clipboard.writeText(''));
+  } catch (e) {
+    log(`clipboard: could not be emptied: ${firstLine(e)}`);
+  } finally {
+    if (p) await p.close().catch(() => {});
+  }
+}
+
 async function clipboard(q) {
   S.clipboard = String(q.text ?? '');
   const page = S.page;
@@ -840,6 +880,7 @@ const COMMANDS = {
   context_new: async () => {
     await closeContext();
     await openContext();
+    await clearClipboard(); // a fresh context is a fresh install: nothing copied yet
     return {};
   },
   pages_close: pagesClose,

@@ -64,6 +64,7 @@ import {
   pickOption,
   pngSize,
 } from '../lib/format.mjs';
+import { pickerExample } from '../lib/collect.mjs';
 
 const BIG = { width: 1000, height: 1000 };
 
@@ -350,4 +351,23 @@ test('pngSize reads width and height from the IHDR', () => {
 test('pngSize of something that is not a PNG is null', () => {
   assert.equal(pngSize(Buffer.from('not-really-a-png')), null);
   assert.equal(pngSize(Buffer.alloc(0)), null);
+});
+
+// --- pickerExample (runs in the page; local clock) -------------------------------
+
+test('pickerExample writes the local today in each input type\'s own format', () => {
+  const now = new Date(2031, 3, 9, 8, 5).getTime(); // 9 April 2031, 08:05 local
+  assert.equal(pickerExample({ type: 'date', now }), '2031-04-09');
+  assert.equal(pickerExample({ type: 'time', now }), '08:05');
+  assert.equal(pickerExample({ type: 'datetime-local', now }), '2031-04-09T08:05');
+  assert.equal(pickerExample({ type: 'month', now }), '2031-04');
+  assert.equal(pickerExample({ type: 'week', now }), '2031-W15');
+  assert.equal(pickerExample({ type: 'color', now }), '#336699');
+  assert.equal(pickerExample({ type: 'text', now }), null);
+});
+
+test('pickerExample: the ISO week of a year\'s edges belongs to the year of its Thursday', () => {
+  assert.equal(pickerExample({ type: 'week', now: new Date(2027, 0, 1, 12).getTime() }), '2026-W53'); // Friday
+  assert.equal(pickerExample({ type: 'week', now: new Date(2024, 11, 30, 12).getTime() }), '2025-W01'); // Monday
+  assert.equal(pickerExample({ type: 'week', now: new Date(2026, 10, 22, 12).getTime() }), '2026-W47'); // Sunday
 });
