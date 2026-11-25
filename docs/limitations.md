@@ -232,6 +232,16 @@ A long press does not fire `contextmenu` in headless Chromium. Typing one
 character at a time splits an emoji made of several code points into those
 code points, and the text arrives the same.
 
+### Erasing text is a web action only
+
+Until 2026-11-25 no persona could erase a character. In a session on a real
+web app one tapped into a title field, which put the cursor mid-word, and then
+typed "\b" to erase. The driver typed the raw control characters into the
+title, and the persona gave up. On the web, `delete` now presses Backspace up
+to 200 times in the focused field, and a "\b" in typed text is a Backspace.
+The Android rig has neither: a persona there still cannot erase, and a
+finding about a field that "cannot be cleared" needs checking by hand.
+
 ### Only macOS has run a session
 
 The web path needs no `sips`, and CI runs the driver's tests and the demo's

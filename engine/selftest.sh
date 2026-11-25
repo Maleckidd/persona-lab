@@ -626,7 +626,7 @@ check "prompts: persona.md on a web phone, how the session works" "$(sed -n 23p 
   "You see your phone screen one screenshot at a time. Each turn you look at the screen and decide on ONE thing to do with your fingers or the keyboard. Someone else performs it on the phone exactly as you describe and shows you the next screen."
 check "prompts: persona.md on web, the keyboard, the browser's own boxes and the rig's limits" \
   "$(sed -n '27,29p' "$T/lc/phone-persona.md")" \
-  '- Typing goes through a test keyboard that types every character as given, diacritics included. There is no on-screen keyboard on the test screen, so a field you type into is not covered by one. To put in what you have copied, use the "paste" action.
+  '- Typing goes through a test keyboard that types every character as given, diacritics included. There is no on-screen keyboard on the test screen, so a field you type into is not covered by one. To put in what you have copied, use the "paste" action; to erase characters before the cursor, the "delete" action (Backspace).
 - Some things the browser shows outside the page are not on the screenshot: a message box (alert, confirmation, a question with a field), the lists, date pickers and file choosers some form fields open, and a file the browser has downloaded. When one is open, or a download has finished, you are told in words what it says and how to answer it. That is the test rig, NOT the app: do not report that it is missing from the screenshot.
 - The test rig cannot switch to other apps, take photos, open a file the browser has downloaded, or open links that lead outside the app (you are told when a link does). A file chooser offers only the files already on the device. There is no address bar. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
 check "prompts: persona.md on a desktop viewport, the computer's words" \
@@ -648,7 +648,7 @@ check "prompts: synthesis.md on web, a [rig] turn is an artifact" \
 check "prompts: synthesis.md on web, the description's promises" \
   "$(sed -n 21p "$T/lc/phone-synthesis.md" | grep -c '^8\. APP DESCRIPTION\. qa/brief\.md is the text the personas read before opening it\. For each concrete promise')|$(sed -n 45p "$T/lc/phone-synthesis.md")" \
   "1|## Obietnice opisu aplikacji"
-check "prompts: on web the persona is offered paste, and the browser's Back" \
+check "prompts: on web the persona is offered paste, delete, and the browser's Back" \
   "$(rendered web actions '{}')" \
   '- {"type": "tap", "x": 120, "y": 560}
 - {"type": "long_press", "x": 120, "y": 560}
@@ -656,6 +656,7 @@ check "prompts: on web the persona is offered paste, and the browser's Back" \
 - {"type": "scroll", "direction": "down"}   (or "up")
 - {"type": "type", "text": "text to type into the field that has focus"}
 - {"type": "paste"}    (paste what you have copied into the field that has focus)
+- {"type": "delete", "count": 5}    (Backspace that many times in the field that has focus: erases the characters before the cursor)
 - {"type": "back"}     (the browser'"'"'s Back)
 - {"type": "enter"}    (Enter on the keyboard)
 - {"type": "wait"}     (wait for the screen to change)
@@ -1294,6 +1295,21 @@ web_reset
 check "web action: paste" "$(web_act '{"type": "paste"}') $(web_last)" "wklejono ze schowka|0 $(sorted '{"cmd":"act","type":"paste","persona":true}')"
 web_queue act '{"ok":true,"pasted":false}'
 check "web action: paste with nothing on the clipboard" "$(web_act '{"type": "paste"}')" "schowek jest pusty|0"
+web_reset
+check "web action: delete presses Backspace the number of times asked" \
+  "$(web_act '{"type": "delete", "count": 7}') $(web_last)" \
+  "skasowano znaki przed kursorem (Backspace ×7)|0 $(sorted '{"cmd":"act","type":"delete","count":7,"persona":true}')"
+web_reset
+check "web action: delete with no count, a junk count, 0, and too many" \
+  "$(web_act '{"type": "delete"}') $(web_act '{"type": "delete", "count": "lots"}') $(web_act '{"type": "delete", "count": 0}') $(web_act '{"type": "delete", "count": 5000}')" \
+  "skasowano znaki przed kursorem (Backspace ×1)|0 skasowano znaki przed kursorem (Backspace ×1)|0 skasowano znaki przed kursorem (Backspace ×1)|0 skasowano znaki przed kursorem (Backspace ×200)|0"
+web_queue act '{"ok":true,"deleted":0,"no_field":true}'
+check "web action: delete with no field in focus says nothing was erased" \
+  "$(web_act '{"type": "delete", "count": 3}')" "nic nie skasowano: żadne pole tekstowe nie ma fokusu|0"
+web_reset
+# A persona once tried to erase by typing "\b": the log shows each as ⌫.
+check "web action: a Backspace typed as \\b shows as ⌫ in the description" \
+  "$(web_act '{"type": "type", "text": "ab\bc"}')" "wpisano tekst: ab⌫c|0"
 web_reset
 check "web action: an unknown type is refused, not sent" "$(web_act '{"type": "fly"}') $(web_ncalls)" "nieznany typ akcji: 'fly'|1 0"
 

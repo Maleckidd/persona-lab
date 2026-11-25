@@ -694,14 +694,29 @@ async function guardOrigin() {
 }
 
 // typeText — one character at a time, so a typing that has to stop (its
-// time is up, or a message box opened) stops at the next character.
+// time is up, or a message box opened) stops at the next character. A "\b"
+// is the Backspace key, as on a keyboard (a persona erasing that way once
+// wrote the raw control characters into a title); other control characters
+// but line breaks and tabs are no keys at all and are skipped.
 async function typeText(page, text, signal, progress = { n: 0 }) {
   for (const ch of String(text)) {
     if (signal.aborted) throw new Error('typing stopped');
     progress.n++; // counted before the key: a box the key opens holds the call
-    await page.keyboard.type(ch);
+    if (ch === '\b') await page.keyboard.press('Backspace');
+    else if (/\p{Cc}/u.test(ch) && ch !== '\n' && ch !== '\t') continue;
+    else await page.keyboard.type(ch);
     if (TYPE_DELAY > 0) await sleep(TYPE_DELAY);
   }
+}
+
+// erase — Backspace n times in the focused field; nothing without one.
+async function erase(page, n) {
+  if ((await page.evaluate(focusedValue).catch(() => null)) === null) return { deleted: 0, no_field: true };
+  for (let i = 0; i < n; i++) {
+    await page.keyboard.press('Backspace');
+    if (TYPE_DELAY > 0) await sleep(Math.min(TYPE_DELAY, 20));
+  }
+  return {};
 }
 
 // act — the action, then what it opened in the browser: a file chooser, and
@@ -800,6 +815,14 @@ async function actOn(q, signal) {
       if (r.pasted === false) return r;
       settle = true;
       break;
+    case 'delete': {
+      const n = Math.min(Math.max(Number.parseInt(q.count, 10) || 1, 1), 200);
+      const before = await page.evaluate(focusedValue).catch(() => null);
+      if (before === null) return { deleted: 0, no_field: true };
+      r = await raceDialog(erase(page, n));
+      settle = true;
+      break;
+    }
     default:
       throw new Error(`unknown action type: ${q.type}`);
   }

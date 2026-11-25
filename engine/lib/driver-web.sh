@@ -382,7 +382,7 @@ web_goto() { web_cmd goto 60 --arg url "$1" >/dev/null; }
 # the facts the driver reports. Returns 2 for done/give_up, 1 for an action
 # that could not be performed.
 perform_action() {
-  local a="$1" type x y x2 y2 dir text t=30 body r desc out rc dl tap_word="stuknięcie" drag_word="przesunięcie palcem"
+  local a="$1" type x y x2 y2 dir text t=30 body r desc out rc dl cnt tap_word="stuknięcie" drag_word="przesunięcie palcem"
   if [ "${WEB_VIEWPORT:-phone}" = desktop ]; then
     tap_word="kliknięcie"
     drag_word="przeciągnięcie myszą"
@@ -419,7 +419,7 @@ perform_action() {
       # The driver allows 15 s + (WEB_TYPE_DELAY_MS + 20 ms) a character; this
       # is twice that per character plus 30 s, so it always waits longer.
       t=$((30 + ${#text} * (${WEB_TYPE_DELAY_MS:-60} + 20) * 2 / 1000))
-      desc="wpisano tekst: $(printf '%s' "$text" | head -c 200)"
+      desc="wpisano tekst: $(printf '%s' "${text//$'\b'/⌫}" | head -c 200)"
       ;;
     back | enter | paste)
       body="$(jq -cn --arg t "$type" '{cmd: "act", type: $t, persona: true}')"
@@ -428,6 +428,16 @@ perform_action() {
         enter) desc="Enter na klawiaturze" ;;
         paste) desc="wklejono ze schowka" ;;
       esac
+      ;;
+    delete)
+      # Backspace, 1 to 200 times; anything else in "count" is taken as 1.
+      cnt="$(jq -r '.count // 1' <<<"$a")"
+      case "$cnt" in '' | *[!0-9]*) cnt=1 ;; esac
+      cnt=$((10#$cnt))
+      [ "$cnt" -ge 1 ] || cnt=1
+      [ "$cnt" -le 200 ] || cnt=200
+      body="$(jq -cn --argjson n "$cnt" '{cmd: "act", type: "delete", count: $n, persona: true}')"
+      desc="skasowano znaki przed kursorem (Backspace ×$cnt)"
       ;;
     wait)
       sleep 3
@@ -508,6 +518,10 @@ web_describe() {
   v="$(jq -r '.typed // empty' <<<"$r")"
   if [ "$type" = type ] && [ -n "$v" ]; then
     desc="wpisano tekst: $(jq -rn --arg t "$text" --argjson n "$v" '$t[0:$n]' | head -c 200) (przerwane po $v $([ "$v" = 1 ] && echo znaku || echo znakach))"
+  fi
+  if [ "$type" = delete ] && jq -e '.no_field == true' <<<"$r" >/dev/null; then
+    echo "nic nie skasowano: żadne pole tekstowe nie ma fokusu"
+    return 0
   fi
   if [ "$type" = paste ]; then
     if jq -e '.pasted == false' <<<"$r" >/dev/null; then

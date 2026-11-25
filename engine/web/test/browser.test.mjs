@@ -465,6 +465,25 @@ test('paste: a fresh context forgets the clipboard', async () => {
   assert.equal(await evalIn(phone, "document.getElementById('paste-here').value"), '');
 });
 
+test('delete: Backspace erases before the cursor; a typed "\\b" is Backspace too, not a character', async () => {
+  await fresh(phone);
+  await tapText(phone, 'Paste here');
+  ok(await phone.call({ cmd: 'act', type: 'type', text: 'Nasze przygody', persona: true }));
+  ok(await phone.call({ cmd: 'act', type: 'delete', count: 8, persona: true }));
+  assert.equal(await evalIn(phone, "document.getElementById('paste-here').value"), 'Nasze ');
+  ok(await phone.call({ cmd: 'act', type: 'type', text: 'ab\b\bKuchnia\u0007', persona: true }));
+  assert.equal(await evalIn(phone, "document.getElementById('paste-here').value"), 'Nasze Kuchnia');
+  ok(await phone.call({ cmd: 'act', type: 'delete', count: 500, persona: true }));
+  assert.equal(await evalIn(phone, "document.getElementById('paste-here').value"), '');
+});
+
+test('delete: with no field in focus nothing is erased, and the reply says so', async () => {
+  await fresh(phone);
+  const r = ok(await phone.call({ cmd: 'act', type: 'delete', count: 3, persona: true }));
+  assert.equal(r.no_field, true);
+  assert.equal(r.deleted, 0);
+});
+
 test('date: text the field cannot hold is answered with today as the example, and the field is left as it was', async () => {
   await fresh(phone);
   const today = await evalIn(phone, "(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })()");
