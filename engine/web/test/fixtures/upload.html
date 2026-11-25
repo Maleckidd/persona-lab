@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dev-upload-title</title>
+<style>
+  /* A styled dropzone over a hidden input, the way upload areas are built. */
+  #zone { border: 2px dashed #888; padding: 24px; text-align: center; cursor: pointer; }
+  #direct { display: block; margin: 16px 0; font-size: 16px; }
+  .row { display: block; margin: 14px 0; font-size: 16px; }
+</style>
+</head>
+<body style="font: 14px sans-serif">
+<h1>Upload</h1>
+<div id="zone" onclick="document.getElementById('hidden').click()">Tap to choose a file</div>
+<input type="file" id="hidden" style="display: none">
+<p id="out"></p>
+<!-- A wizard that moves to its next step (same document) while the chooser is
+     open, one that loads a new page, and an input never added to the page. -->
+<div class="row" id="zone-step">Choose, then next step</div>
+<div class="row" id="zone-reload">Choose, then reload</div>
+<div class="row" id="zone-detached">Choose a detached file</div>
+<input type="file" id="direct" multiple>
+<p id="out2"></p>
+<a class="row" href="report.txt" download>Get report</a>
+<button class="row" id="make-pdf">Make PDF</button>
+<a class="row" href="doc.pdf" target="_blank">Open the PDF</a>
+<script>
+  const hidden = document.getElementById('hidden');
+  hidden.addEventListener('change', () => {
+    const f = hidden.files[0];
+    document.getElementById('out').textContent = f ? `${f.name} ${f.size}` : 'none';
+  });
+  hidden.addEventListener('cancel', () => {
+    document.getElementById('out').textContent = 'cancelled';
+  });
+  document.getElementById('zone-step').addEventListener('click', () => {
+    hidden.click();
+    setTimeout(() => history.pushState({}, '', '/upload.html?step=2'), 300);
+  });
+  document.getElementById('zone-reload').addEventListener('click', () => {
+    hidden.click();
+    setTimeout(() => (location.href = '/upload.html?reloaded=1'), 300);
+  });
+  document.getElementById('zone-detached').addEventListener('click', () => {
+    const i = document.createElement('input');
+    i.type = 'file';
+    i.addEventListener('change', () => {
+      document.getElementById('out').textContent = `detached ${i.files[0].name}`;
+    });
+    i.click();
+  });
+  const direct = document.getElementById('direct');
+  direct.addEventListener('change', () => {
+    document.getElementById('out2').textContent = [...direct.files].map((f) => f.name).join(', ');
+  });
+  // A file made in the page and handed over through a programmatic link.
+  document.getElementById('make-pdf').addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([new Uint8Array(5000)], { type: 'application/pdf' }));
+    a.download = 'ksiazka.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+</script>
+</body>
+</html>

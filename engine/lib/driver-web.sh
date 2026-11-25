@@ -24,11 +24,18 @@
 #   web_goto <path-or-url>       opens it in the active page, resolved against
 #                                APP_URL; the allowed origins apply
 #
+# A file chooser the page opens offers the files in $WEB_DIR/files, by name
+# (gallery_add puts them there); every download lands in $WEB_DIR/downloads,
+# which a capture_state hook may read.
+#
 # Coordinates: what the persona gives is in screenshot px and goes to Node as
 # it is; Node converts it with the page's size at that moment. tap_dev and
 # ui_nodes work in the page's CSS px.
 
 WEB_DRIVER_JS="$(cd "$DEVICE_LIB_DIR/../web" 2>/dev/null && pwd)/driver.mjs"
+# A jq filter for a file name the persona is shown: on one line, at most 200
+# characters, as screen_notes' msg does for a message box's text.
+WEB_JQ_NAME='def web_name: tostring | gsub("[\r\n\t]+"; " ") | .[0:200];'
 
 # web_call <json> [max-time-s] — sends one request and prints the reply. 1 when
 # the driver is not running, does not answer in time, or answers ok:false (the
@@ -84,13 +91,15 @@ device_check() {
     WEB_DIR="$(mktemp -d /tmp/persona-webdrv.XXXXXX)" || die "could not create the web driver's directory"
   fi
   chmod 700 "$WEB_DIR"
+  mkdir -m 700 "$WEB_DIR/files"
   : >"$logf"
   local headed=""
   [ "${WEB_HEADED:-0}" != 1 ] || headed="--headed"
   # shellcheck disable=SC2086
   node "$WEB_DRIVER_JS" --socket "$WEB_DIR/driver.sock" --parent $$ --app-url "$APP_URL" \
     --allowed-origins "${WEB_ALLOWED_ORIGINS:-}" --viewport "${WEB_VIEWPORT:-phone}" \
-    --shot-width "$SHOT_WIDTH" --type-delay "${WEB_TYPE_DELAY_MS:-60}" $headed </dev/null >>"$logf" 2>&1 &
+    --shot-width "$SHOT_WIDTH" --type-delay "${WEB_TYPE_DELAY_MS:-60}" \
+    --files-dir "$WEB_DIR/files" --downloads-dir "$WEB_DIR/downloads" $headed </dev/null >>"$logf" 2>&1 &
   pid=$!
   echo "$pid" >"$WEB_DIR/driver.pid"
   # A deadline, not a count of tries: a ping that hangs takes its whole
@@ -217,13 +226,23 @@ clipboard_set() {
   web_call "$(jq -cn --rawfile text "$1" '{cmd: "clipboard", text: $text}')" 30 >/dev/null
 }
 
+# gallery_add <file> / gallery_clear — the files a file chooser offers, by
+# name; gone with the session (device_release removes WEB_DIR). Adding a name
+# again refreshes the copy, as on Android. No driver call: the driver reads
+# the directory each time a chooser is open.
 gallery_add() {
-  log "PLATFORM=web: no photo gallery; file pickers are not shown on the test screen"
-  return 1
+  local name
+  [ -n "${WEB_DIR:-}" ] || { log "gallery_add: the web driver is not running"; return 1; }
+  [ -f "$1" ] || { log "gallery_add: no such file: $1"; return 1; }
+  name="$(basename -- "$1")"
+  case "$name" in
+    .*) log "gallery_add: a file whose name starts with a dot is not offered: $name"; return 1 ;;
+  esac
+  mkdir -p -m 700 "$WEB_DIR/files" && cp -- "$1" "$WEB_DIR/files/$name"
 }
 gallery_clear() {
-  log "PLATFORM=web: no photo gallery; file pickers are not shown on the test screen"
-  return 1
+  [ -n "${WEB_DIR:-}" ] || { log "gallery_clear: the web driver is not running"; return 1; }
+  rm -rf -- "$WEB_DIR/files" && mkdir -m 700 "$WEB_DIR/files"
 }
 
 # --- per-persona profile -------------------------------------------------------------
@@ -266,15 +285,18 @@ ui_hints() {
 }
 
 # screen_notes — what the browser shows outside the page, so not on the
-# screenshot: a message box (alert, confirm, prompt) or a native picker. In
-# English, for the turn prompt; nothing when there is none. A date-like picker's
-# example is the driver's (today, from the page's clock); the fixed one below
-# is only for a driver that does not give it.
+# screenshot: a message box (alert, confirm, prompt), a native picker or a
+# file chooser (with the files it offers, by name), and each download that
+# finished since the last screen. In English, for the turn prompt; nothing
+# when there is none. A date-like picker's example is the driver's (today,
+# from the page's clock); the fixed one below is only for a driver that does
+# not give it.
 screen_notes() {
-  local r
+  local r noun=phone
   [ -n "${WEB_DIR:-}" ] || return 0
+  [ "${WEB_VIEWPORT:-phone}" != desktop ] || noun=computer
   r="$(web_cmd notes 30 --argjson persona true 2>/dev/null)" || return 0
-  jq -r '
+  jq -r --arg noun "$noun" '
     def msg: (. // "") | gsub("[\r\n]+"; " ") | .[0:500];
     (.dialog // empty |
       "A browser message box is open (it is not on the screenshot): \"\(.message | msg)\". " +
@@ -288,13 +310,22 @@ screen_notes() {
         ([(.options // [])[0:50][] | "\"\(.label)\"" + (if .selected then " (chosen)" else "" end)] | join(", ")) +
         ". To choose: {\"type\": \"type\", \"text\": \"<an item>\"}; {\"type\": \"back\"} closes it."
       elif .type == "file" then
-        "A file chooser would open here; the test rig cannot pick files [rig]."
+        "A file chooser is open (the browser shows it outside the page, so it is not on the screenshot). " +
+        (if ((.files // []) | length) > 0 then
+          "Files on this \($noun): " + ([(.files // [])[0:50][] | "\"\(. | msg)\""] | join(", ")) +
+          ". To pick one: {\"type\": \"type\", \"text\": \"<file name>\"}; {\"type\": \"back\"} closes it without a file."
+         else
+          "There are no files on this \($noun) to pick [rig]. {\"type\": \"back\"} closes it."
+         end)
       else
         ({date: ["A date picker", "2026-11-21"], time: ["A time picker", "14:30"],
           "datetime-local": ["A date and time picker", "2026-11-21T14:30"], month: ["A month picker", "2026-11"],
           week: ["A week picker", "2026-W47"], color: ["A colour picker", "#336699"]}[.type] // ["A picker", "the value"]) as $p |
         "\($p[0]) is open (the browser shows it outside the page, so it is not on the screenshot). To set it, type the value the way this example is written: {\"type\": \"type\", \"text\": \"\(.example // $p[1])\"}; {\"type\": \"back\"} closes it. Typing it in this form is how the test rig sets the picker, NOT something the app asks of you: on your own device you would pick it in the picker, so do not count the format against the app."
-      end)' <<<"$r"
+      end),
+    ((.downloads // [])[] |
+      "The browser has downloaded a file: \"\(.name | msg)\"" + (if .size then " (\(.size))" else "" end) +
+      ". The test rig cannot open downloaded files [rig].")' <<<"$r"
 }
 
 # --- reading the end state (for a config's capture_state hook) -------------------
@@ -351,7 +382,7 @@ web_goto() { web_cmd goto 60 --arg url "$1" >/dev/null; }
 # the facts the driver reports. Returns 2 for done/give_up, 1 for an action
 # that could not be performed.
 perform_action() {
-  local a="$1" type x y x2 y2 dir text t=30 body r desc tap_word="stuknięcie" drag_word="przesunięcie palcem"
+  local a="$1" type x y x2 y2 dir text t=30 body r desc out rc dl tap_word="stuknięcie" drag_word="przesunięcie palcem"
   if [ "${WEB_VIEWPORT:-phone}" = desktop ]; then
     tap_word="kliknięcie"
     drag_word="przeciągnięcie myszą"
@@ -413,7 +444,13 @@ perform_action() {
       ;;
   esac
   r="$(web_call "$body" "$t")" || { echo "nie udało się wykonać akcji: sterownik przeglądarki nie odpowiada"; return 1; }
-  web_describe "$r" "$desc" "$type" "${text:-}"
+  # A download the action started is told with it, whatever web_describe
+  # said and returned: a message box accepted with OK can start one too.
+  out="$(web_describe "$r" "$desc" "$type" "${text:-}")"
+  rc=$?
+  dl="$(jq -r "$WEB_JQ_NAME"'[(.downloaded // [])[] | web_name] | if length == 1 then " — pobrano plik: \(.[0])" elif length > 1 then " — pobrano pliki: \(join(", "))" else "" end' <<<"$r" 2>/dev/null)"
+  printf '%s%s\n' "$out" "$dl"
+  return "$rc"
 }
 
 # web_describe <reply> <description> <type> <text> — the persona's words for
@@ -448,7 +485,24 @@ web_describe() {
       return 1
       ;;
   esac
-  [ "$(jq -r '.closed // empty' <<<"$r")" != picker ] || { echo "Wstecz: okno wyboru zamknięte"; return 0; }
+  case "$(jq -r '.closed // empty' <<<"$r")" in
+    chooser) echo "Wstecz: okno wyboru pliku zamknięte"; return 0 ;;
+    picker) echo "Wstecz: okno wyboru zamknięte"; return 0 ;;
+  esac
+  if jq -e '.files | type == "array"' <<<"$r" >/dev/null 2>&1; then
+    if jq -e '.files | length > 0' <<<"$r" >/dev/null; then
+      echo "nie ma pliku „$(printf '%s' "$text" | head -c 200)” — do wyboru: $(jq -r "$WEB_JQ_NAME"'[.files[0:50][] | web_name] | join(", ")' <<<"$r")"
+    else
+      echo "nie ma pliku „$(printf '%s' "$text" | head -c 200)” — nie ma żadnych plików do wyboru [rig]"
+    fi
+    return 1
+  fi
+  if [ "$(jq -r '.chooser // empty' <<<"$r")" = gone ]; then
+    echo "okno wyboru pliku zamknęło się, zanim wybrano plik"
+    return 1
+  fi
+  v="$(jq -r "$WEB_JQ_NAME"'.picked // empty | web_name' <<<"$r")"
+  [ -z "$v" ] || desc="wybrano plik: $v"
   # A message box that opened mid-text stopped the typing: only the first
   # characters went in.
   v="$(jq -r '.typed // empty' <<<"$r")"
@@ -466,11 +520,10 @@ web_describe() {
   jq -e '.blocked == true' <<<"$r" >/dev/null && desc="$desc — link prowadzi poza aplikację; środowisko testowe go nie otwiera"
   jq -e '.dialog | type == "object"' <<<"$r" >/dev/null 2>&1 && desc="$desc — otworzyło się okno przeglądarki (opis przy następnym ekranie)"
   [ "$(jq -r '.popup // empty' <<<"$r")" != opened ] || desc="$desc — otworzyła się nowa karta"
-  case "$(jq -r '.picker // empty' <<<"$r")" in
-    "") ;;
-    file) desc="$desc — to pole otwiera okno wyboru pliku, a środowisko testowe nie wybiera plików [rig]" ;;
-    *) desc="$desc — to pole otwiera okno wyboru przeglądarki, którego zrzut nie pokazuje [rig]; wpisz wybraną wartość akcją type" ;;
-  esac
+  [ -z "$(jq -r '.picker // empty' <<<"$r")" ] ||
+    desc="$desc — to pole otwiera okno wyboru przeglądarki, którego zrzut nie pokazuje [rig]; wpisz wybraną wartość akcją type"
+  [ "$(jq -r '.chooser // empty' <<<"$r")" != opened ] ||
+    desc="$desc — otworzyło się okno wyboru pliku, którego zrzut nie pokazuje [rig]; nazwę pliku wpisz akcją type"
   echo "$desc"
 }
 

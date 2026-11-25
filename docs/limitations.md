@@ -186,14 +186,17 @@ A finding at a large font scale on the web is a finding at that zoom.
 
 ### What the browser shows outside the page is given in words
 
-Message boxes (alert, confirm, prompt) and the native pickers some fields open
-(select lists, date, time, colour) are not on the screenshot. The turn prompt
-describes them, the persona answers with `type`, `enter` or `back`, and the
-action log marks the turn `[rig]`. A picker is set by typing its value in a
-fixed form. In the first real session a persona reported that the date "had
-to be typed in a specific format"; the synthesis threw that out as an
-artifact, and since then the note tells the persona the form is the rig's,
-not the app's. Iframes are not in the persona's hints either.
+Message boxes (alert, confirm, prompt), the native pickers some fields open
+(select lists, date, time, colour) and the file chooser are not on the
+screenshot. The turn prompt describes them, the persona answers with `type`,
+`enter` or `back`, and the action log marks the turn `[rig]`. A picker is set
+by typing its value in a fixed form; a file chooser lists the files it offers
+by name, and the persona picks one by typing its name. A finished download is
+told in words too, with its name and size. In the first real session a
+persona reported that the date "had to be typed in a specific format"; the
+synthesis threw that out as an artifact, and since then the note tells the
+persona the form is the rig's, not the app's. Iframes are not in the
+persona's hints either.
 
 ### The video is of the page the persona started on
 
@@ -220,7 +223,11 @@ Every run starts in a fresh browser context, so the app starts as a fresh
 install. A profile or locale change inside a run carries cookies,
 `localStorage` and IndexedDB over, but not Cache Storage or service-worker
 registrations. `beforeunload` prompts are accepted and permission prompts
-denied. There are no file uploads: the gallery helpers return 1 with a reason.
+denied. A file upload offers only the files the config put there with
+`gallery_add`, by name, one per pick; the input's `accept` filter is not
+applied, so the persona may be offered a file a real picker would hide.
+Dragging a file onto a drop area is not possible. A download is saved and
+told, but the persona cannot open it.
 A long press does not fire `contextmenu` in headless Chromium. Typing one
 character at a time splits an emoji made of several code points into those
 code points, and the text arrives the same.

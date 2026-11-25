@@ -124,12 +124,12 @@ platform_terms() {
     T_LISTING_CAPS="APP DESCRIPTION"
     T_LISTING_HEADING="Obietnice opisu aplikacji"
     T_KEYBOARD_RULE='- Typing goes through a test keyboard that types every character as given, diacritics included. There is no on-screen keyboard on the test screen, so a field you type into is not covered by one. To put in what you have copied, use the "paste" action.'
-    T_SYSTEM_RULE='- Some things the browser shows outside the page are not on the screenshot: a message box (alert, confirmation, a question with a field) and the lists or date pickers some form fields open. When one is open you are told in words what it says and how to answer it. That is the test rig, NOT the app: do not report that it is missing from the screenshot.'
-    T_LIMITS_RULE='- The test rig cannot switch to other apps, take photos, upload files, or open links that lead outside the app (you are told when a link does). There is no address bar. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
-    T_MATERIALS_LIMIT="Remember the test can only type and paste, not take photos, upload files or switch apps."
+    T_SYSTEM_RULE='- Some things the browser shows outside the page are not on the screenshot: a message box (alert, confirmation, a question with a field), the lists, date pickers and file choosers some form fields open, and a file the browser has downloaded. When one is open, or a download has finished, you are told in words what it says and how to answer it. That is the test rig, NOT the app: do not report that it is missing from the screenshot.'
+    T_LIMITS_RULE='- The test rig cannot switch to other apps, take photos, open a file the browser has downloaded, or open links that lead outside the app (you are told when a link does). A file chooser offers only the files already on the device. There is no address bar. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
+    T_MATERIALS_LIMIT="Remember the test can only type and paste, not take photos or switch apps. The person has a file on the device to upload only when the chosen start_state says so."
     T_JUDGE_KEYBOARD_RULE="- The test rig types every character as given, diacritics included."
     T_RIG_WHERE="in a Chromium browser driven by Playwright"
-    T_RIG_EXTRA=' A turn whose action ends with "[rig]" hit what this rig cannot show (a list or date picker the browser opens outside the page): a problem that rests only on it is an artifact; list it there too.'
+    T_RIG_EXTRA=' A turn whose action ends with "[rig]" hit what this rig cannot show (a list, a date picker or a file chooser the browser opens outside the page, or a downloaded file it cannot open): a problem that rests only on it is an artifact; list it there too.'
     T_BACK_NOTE="(the browser's Back)"
     T_EXTRA_ACTIONS='- {"type": "paste"}    (paste what you have copied into the field that has focus)'
     if [ "${WEB_VIEWPORT:-phone}" = desktop ]; then

@@ -20,16 +20,22 @@ const DRIVER = path.join(HERE, '..', 'driver.mjs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // startDriver({ viewport, appUrl, parent }) — a driver in a fresh 0700
-// directory; resolves once it answers ping.
+// directory, with the file chooser's files in <dir>/files (0700, as
+// device_check makes it) and the downloads in <dir>/downloads; resolves once
+// it answers ping.
 async function startDriver({ viewport = 'phone', appUrl, parent = process.pid, shotWidth, typeDelay = 5, extra = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-web-test-'));
   const socket = path.join(dir, 'driver.sock');
+  const filesDir = path.join(dir, 'files');
+  const downloadsDir = path.join(dir, 'downloads');
+  fs.mkdirSync(filesDir, { mode: 0o700 });
   const width = shotWidth ?? (viewport === 'desktop' ? 1280 : 540);
   let logText = '';
   const proc = spawn(
     process.execPath,
     [DRIVER, '--socket', socket, '--parent', String(parent), '--app-url', appUrl, '--allowed-origins', '',
-      '--viewport', viewport, '--shot-width', String(width), '--type-delay', String(typeDelay), ...extra],
+      '--viewport', viewport, '--shot-width', String(width), '--type-delay', String(typeDelay),
+      '--files-dir', filesDir, '--downloads-dir', downloadsDir, ...extra],
     { stdio: ['ignore', 'ignore', 'pipe'] },
   );
   proc.stderr.on('data', (c) => (logText += c));
@@ -37,6 +43,8 @@ async function startDriver({ viewport = 'phone', appUrl, parent = process.pid, s
   const d = {
     dir,
     socket,
+    filesDir,
+    downloadsDir,
     proc,
     exited,
     log: () => logText,
@@ -504,6 +512,178 @@ test('locale: the page sees the language set', async () => {
   ok(await phone.call({ cmd: 'start' }));
   assert.equal(await evalIn(phone, "document.getElementById('lang').textContent"), 'lang: pl-PL');
   ok(await phone.call({ cmd: 'locale', locale: '' }));
+});
+
+// --- file uploads and downloads ---------------------------------------------
+
+const REPORT_BYTES = fs.statSync(path.join(HERE, 'fixtures', 'report.txt')).size;
+
+// putFiles(d, files) — the file chooser's files are exactly these: { name: content }.
+function putFiles(d, files) {
+  for (const f of fs.readdirSync(d.filesDir)) fs.rmSync(path.join(d.filesDir, f), { force: true });
+  for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(d.filesDir, name), content);
+}
+
+async function openUpload(d) {
+  await fresh(d);
+  ok(await d.call({ cmd: 'goto', url: '/upload.html' }));
+  ok(await d.call({ cmd: 'shot', path: d.shotPath('upload.png'), persona: true }));
+}
+
+const notesOf = async (d) => ok(await d.call({ cmd: 'notes', persona: true }));
+const actOf = async (d, body) => ok(await d.call({ cmd: 'act', ...body, persona: true }));
+
+// boxCentre(d, id) — the centre of an element in screenshot px.
+async function boxCentre(d, id) {
+  const [x, y, w] = await evalIn(d, `(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, innerWidth]; })()`);
+  return { x: Math.round((x * 540) / w), y: Math.round((y * 540) / w) };
+}
+
+// downloadsNoted(d, ms) — the downloads notes tells, polled until there are some.
+async function downloadsNoted(d, ms = 5000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const { downloads } = await notesOf(d);
+    if (downloads.length || Date.now() > deadline) return downloads;
+    await sleep(200);
+  }
+}
+
+test('file chooser: a dropzone that clicks a hidden input opens it, and type picks a file by name', async () => {
+  putFiles(phone, { 'a.zip': 'abc', 'Photo.JPG': 'jpegdata' });
+  await openUpload(phone);
+  assert.equal((await tapText(phone, 'Tap to choose a file')).chooser, 'opened');
+  assert.deepEqual((await notesOf(phone)).picker, { type: 'file', files: ['Photo.JPG', 'a.zip'], multiple: false });
+  assert.equal((await actOf(phone, { type: 'type', text: 'photo' })).picked, 'Photo.JPG');
+  assert.equal(await evalIn(phone, "document.getElementById('out').textContent"), 'Photo.JPG 8');
+  assert.equal((await notesOf(phone)).picker, null);
+});
+
+test('file chooser: a name it does not have lists the files and leaves it open; back closes it', async () => {
+  putFiles(phone, { 'a.zip': 'abc', 'Photo.JPG': 'jpegdata' });
+  await openUpload(phone);
+  assert.equal((await tapText(phone, 'Tap to choose a file')).chooser, 'opened');
+  assert.deepEqual((await actOf(phone, { type: 'type', text: 'kiwi' })).files, ['Photo.JPG', 'a.zip']);
+  assert.equal((await notesOf(phone)).picker.type, 'file', 'still open');
+  assert.equal((await actOf(phone, { type: 'back' })).closed, 'chooser');
+  assert.equal(await evalIn(phone, "document.getElementById('out').textContent"), 'cancelled');
+  assert.equal((await notesOf(phone)).picker, null);
+  assert.match(await evalIn(phone, 'location.pathname'), /upload\.html$/, 'back left the page where it was');
+});
+
+test('file chooser: a same-document step (pushState) while it is open keeps it, and the pick still lands', async () => {
+  putFiles(phone, { 'a.zip': 'abc' });
+  await openUpload(phone);
+  assert.equal((await tapText(phone, 'Choose, then next step')).chooser, 'opened');
+  await sleep(700);
+  assert.equal(await evalIn(phone, 'location.search'), '?step=2');
+  assert.equal((await notesOf(phone)).picker?.type, 'file', 'still open after the step');
+  assert.equal((await actOf(phone, { type: 'type', text: 'a.zip' })).picked, 'a.zip');
+  assert.equal(await evalIn(phone, "document.getElementById('out').textContent"), 'a.zip 3');
+});
+
+test('file chooser: a new page loaded while it is open drops it, and type goes to the page', async () => {
+  putFiles(phone, { 'a.zip': 'abc' });
+  await openUpload(phone);
+  assert.equal((await tapText(phone, 'Choose, then reload')).chooser, 'opened');
+  await sleep(1500);
+  assert.equal(await evalIn(phone, 'location.search'), '?reloaded=1');
+  assert.equal((await notesOf(phone)).picker, null);
+  assert.equal((await actOf(phone, { type: 'type', text: 'a.zip' })).picked, undefined);
+});
+
+test('file chooser: an input the page never added to the document still takes the pick', async () => {
+  putFiles(phone, { 'a.zip': 'abc' });
+  await openUpload(phone);
+  assert.equal((await tapText(phone, 'Choose a detached file')).chooser, 'opened');
+  assert.equal((await notesOf(phone)).picker?.type, 'file');
+  assert.equal((await actOf(phone, { type: 'type', text: 'a.zip' })).picked, 'a.zip');
+  assert.equal(await evalIn(phone, "document.getElementById('out').textContent"), 'detached a.zip');
+});
+
+test('file chooser: a tap on a visible multiple input opens it, and another action closes it', async () => {
+  putFiles(phone, { 'a.zip': 'abc' });
+  await openUpload(phone);
+  const at = await boxCentre(phone, 'direct');
+  const r = await actOf(phone, { type: 'tap', x: at.x, y: at.y });
+  assert.equal(r.chooser, 'opened');
+  assert.equal(r.picker, undefined, 'a file input is not a picker any more');
+  assert.equal((await notesOf(phone)).picker.multiple, true);
+  await actOf(phone, { type: 'scroll', direction: 'down' });
+  assert.equal((await notesOf(phone)).picker, null);
+  assert.equal(await evalIn(phone, "document.getElementById('out2').textContent"), '', 'no file was set');
+});
+
+test('file chooser: with no files it offers none, and a hook that acts forgets it', async () => {
+  putFiles(phone, {});
+  await openUpload(phone);
+  assert.equal((await tapText(phone, 'Tap to choose a file')).chooser, 'opened');
+  assert.deepEqual((await notesOf(phone)).picker.files, []);
+  assert.deepEqual((await actOf(phone, { type: 'type', text: 'a.zip' })).files, []);
+  ok(await phone.call({ cmd: 'goto', url: '/upload.html' }));
+  assert.equal((await notesOf(phone)).picker, null);
+});
+
+test('download: a link with download is saved, told once by notes, and a second one gets a name of its own', async () => {
+  await openUpload(phone);
+  assert.deepEqual((await tapText(phone, 'Get report')).downloaded, ['report.txt']);
+  assert.deepEqual((await notesOf(phone)).downloads, [{ name: 'report.txt', bytes: REPORT_BYTES, size: `${REPORT_BYTES} B` }]);
+  assert.deepEqual((await notesOf(phone)).downloads, [], 'told once');
+  assert.deepEqual((await tapText(phone, 'Get report')).downloaded, ['report (1).txt']);
+  for (const n of ['report.txt', 'report (1).txt']) {
+    assert.equal(fs.statSync(path.join(phone.downloadsDir, n)).size, REPORT_BYTES, n);
+  }
+});
+
+test('download: a file the page makes and hands to a programmatic link', async () => {
+  await openUpload(phone);
+  await tapText(phone, 'Make PDF');
+  assert.deepEqual(await downloadsNoted(phone), [{ name: 'ksiazka.pdf', bytes: 5000, size: '5 kB' }]);
+  assert.equal(fs.statSync(path.join(phone.downloadsDir, 'ksiazka.pdf')).size, 5000);
+});
+
+test('download: a PDF link that opens a new tab is saved, and the blank tab is closed', async () => {
+  await openUpload(phone);
+  const before = phone.log().split('closed a new tab that stayed blank').length;
+  const r = await tapText(phone, 'Open the PDF');
+  assert.equal(r.blocked, undefined, 'the link does not leave the app');
+  assert.equal(r.popup, undefined, 'no tab became the active page');
+  const got = await downloadsNoted(phone);
+  assert.deepEqual(got.map((x) => x.name), ['doc.pdf']);
+  assert.equal(got[0].bytes, fs.statSync(path.join(HERE, 'fixtures', 'doc.pdf')).size);
+  // The next screenshot decides the tab that is still blank.
+  ok(await phone.call({ cmd: 'shot', path: phone.shotPath('after-pdf.png'), persona: true }));
+  await sleep(200);
+  assert.equal(phone.log().split('closed a new tab that stayed blank').length, before + 1, phone.log());
+  assert.match(await evalIn(phone, 'location.pathname'), /upload\.html$/, 'the app page is the active one');
+  assert.equal((await actOf(phone, { type: 'back' })).popup, undefined, 'no tab left to close');
+});
+
+test('download: a fresh context empties the downloads', async () => {
+  await openUpload(phone);
+  await tapText(phone, 'Get report');
+  assert.ok(fs.existsSync(path.join(phone.downloadsDir, 'report.txt')));
+  ok(await phone.call({ cmd: 'context_new' }));
+  assert.ok(!fs.existsSync(phone.downloadsDir) || fs.readdirSync(phone.downloadsDir).length === 0);
+  assert.deepEqual((await notesOf(phone)).downloads, []);
+});
+
+test('uploads and downloads: no reply carries a host path', async () => {
+  putFiles(phone, { 'a.zip': 'abc' });
+  await openUpload(phone);
+  const replies = [];
+  const keep = (r) => (replies.push(r), r);
+  keep(await tapText(phone, 'Tap to choose a file'));
+  keep(await notesOf(phone));
+  keep(await actOf(phone, { type: 'type', text: 'kiwi' }));
+  keep(await actOf(phone, { type: 'type', text: 'a.zip' }));
+  keep(await tapText(phone, 'Get report'));
+  keep(await notesOf(phone));
+  assert.equal(replies[3].picked, 'a.zip');
+  for (const r of replies) {
+    const s = JSON.stringify(r);
+    for (const p of [phone.dir, phone.filesDir, phone.downloadsDir, os.tmpdir()]) assert.ok(!s.includes(p), `${p} in ${s}`);
+  }
 });
 
 test('nodes: the hooks get CSS px, labels and the clickable flag', async () => {

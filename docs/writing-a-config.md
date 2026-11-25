@@ -57,8 +57,18 @@ What a persona already has on the phone is set up by the config, not typed:
 the emulator; it also turns off Chrome's first-run screens) and
 `gallery_add <image>`. Photos stay in the gallery after the study that added
 them, so `gallery_clear` removes them where another study's photo would steer
-this one. The optional `state_ready` hook runs after the last cold
-restart, for anything that restart would lose, like a share intent.
+this one.
+
+On web, `gallery_add <file>` puts any file into the list the browser's file
+chooser offers: it is copied into the session's driver directory and offered
+by its name (sorted by name). As on Android, the files stay across the runs
+of a session until `gallery_clear` empties the list; they are removed with
+the session. Every file the browser downloads is saved in
+`"$WEB_DIR/downloads"` for the session, so `capture_state` can read it there;
+`app_clear` (a fresh context) empties it.
+
+The optional `state_ready` hook runs after the last cold restart, for
+anything that restart would lose, like a share intent.
 
 
 ## Replacing the engine's prompts

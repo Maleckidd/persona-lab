@@ -627,13 +627,13 @@ check "prompts: persona.md on a web phone, how the session works" "$(sed -n 23p 
 check "prompts: persona.md on web, the keyboard, the browser's own boxes and the rig's limits" \
   "$(sed -n '27,29p' "$T/lc/phone-persona.md")" \
   '- Typing goes through a test keyboard that types every character as given, diacritics included. There is no on-screen keyboard on the test screen, so a field you type into is not covered by one. To put in what you have copied, use the "paste" action.
-- Some things the browser shows outside the page are not on the screenshot: a message box (alert, confirmation, a question with a field) and the lists or date pickers some form fields open. When one is open you are told in words what it says and how to answer it. That is the test rig, NOT the app: do not report that it is missing from the screenshot.
-- The test rig cannot switch to other apps, take photos, upload files, or open links that lead outside the app (you are told when a link does). There is no address bar. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
+- Some things the browser shows outside the page are not on the screenshot: a message box (alert, confirmation, a question with a field), the lists, date pickers and file choosers some form fields open, and a file the browser has downloaded. When one is open, or a download has finished, you are told in words what it says and how to answer it. That is the test rig, NOT the app: do not report that it is missing from the screenshot.
+- The test rig cannot switch to other apps, take photos, open a file the browser has downloaded, or open links that lead outside the app (you are told when a link does). A file chooser offers only the files already on the device. There is no address bar. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
 check "prompts: persona.md on a desktop viewport, the computer's words" \
   "$(sed -n 1p "$T/lc/desktop-persona.md" | grep -c 'using the app in the web browser on your own computer, for') $(sed -n 23p "$T/lc/desktop-persona.md")" \
   "1 You see your browser window one screenshot at a time. Each turn you look at the screen and decide on ONE thing to do with the mouse or the keyboard. Someone else performs it on the computer exactly as you describe and shows you the next screen."
 check "prompts: generator.md on web" \
-  "$(sed -n 1p "$T/lc/phone-generator.md")|$(sed -n 7p "$T/lc/phone-generator.md" | grep -c 'Remember the test can only type and paste, not take photos, upload files or switch apps.$')|$(sed -n '26p;28p;30p' "$T/lc/phone-generator.md" | tr '\n' ' ')" \
+  "$(sed -n 1p "$T/lc/phone-generator.md")|$(sed -n 7p "$T/lc/phone-generator.md" | grep -c 'Remember the test can only type and paste, not take photos or switch apps. The person has a file on the device to upload only when the chosen start_state says so.$')|$(sed -n '26p;28p;30p' "$T/lc/phone-generator.md" | tr '\n' ' ')" \
   "You design personas for a usability study of a web app. You only know the app's public description — exactly what a user knows before opening it. You do not know, and must not guess, how the app is built or what its screens look like.|1|The description: <app-description> </app-description> "
 check "prompts: generator.md, the device the person uses" \
   "$(grep -c 'where and how they use the phone (' "$T/lc/phone-generator.md") $(grep -c 'where and how they use the computer (' "$T/lc/desktop-generator.md")" "1 1"
@@ -644,7 +644,7 @@ check "prompts: synthesis.md on web, where the personas ran" "$(sed -n 1p "$T/lc
   "You are the synthesis step of a persona-based usability study of the app in this repository. Simulated users (personas) used the real app in a Chromium browser driven by Playwright, seeing only the screen and the public description — they had no access to this code. You DO have the repository (read-only: Read, Grep, Glob) and should use it."
 ends_with() { case "$1" in *"$2") echo yes ;; *) echo no ;; esac; }
 check "prompts: synthesis.md on web, a [rig] turn is an artifact" \
-  "$(ends_with "$(sed -n 20p "$T/lc/phone-synthesis.md")" ' under "Obserwacje o przebiegach". A turn whose action ends with "[rig]" hit what this rig cannot show (a list or date picker the browser opens outside the page): a problem that rests only on it is an artifact; list it there too.')" "yes"
+  "$(ends_with "$(sed -n 20p "$T/lc/phone-synthesis.md")" ' under "Obserwacje o przebiegach". A turn whose action ends with "[rig]" hit what this rig cannot show (a list, a date picker or a file chooser the browser opens outside the page, or a downloaded file it cannot open): a problem that rests only on it is an artifact; list it there too.')" "yes"
 check "prompts: synthesis.md on web, the description's promises" \
   "$(sed -n 21p "$T/lc/phone-synthesis.md" | grep -c '^8\. APP DESCRIPTION\. qa/brief\.md is the text the personas read before opening it\. For each concrete promise')|$(sed -n 45p "$T/lc/phone-synthesis.md")" \
   "1|## Obietnice opisu aplikacji"
@@ -1048,10 +1048,38 @@ check "web: video_start with the driver down still succeeds, and records nothing
 web_reset
 drv_out="$( (web_env; video_start "$T/web/v.webm"; echo "$? [${VIDEO_RECORDING:-}] $(jq -r .path <<<"$(web_last)")") 2>/dev/null)"
 check "web: video_start asks the driver to record into the file" "$drv_out" "0 [1] $T/web/v.webm"
+# The files a file chooser offers: gallery_add copies a file into
+# WEB_DIR/files (only this user can enter it), by its name; no driver call.
+mkdir -p "$T/web/src"
+printf 'one' >"$T/web/src/x.png"
+printf 'ksiazka' >"$T/web/src/moja książka.pdf"
+printf 'secret' >"$T/web/src/.secret"
 web_reset
-drv_out="$( (web_env; gallery_add "$T/web/x.png"; r1=$?; gallery_clear; echo "$r1 $?") 2>"$T/web/err")"
-check "web: gallery_add and gallery_clear fail, and say there is no gallery" \
-  "$drv_out $(grep -c 'PLATFORM=web: no photo gallery' "$T/web/err") $(web_ncalls)" "1 1 2 0"
+drv_out="$( (web_env; rm -rf "$T/web/up/files"; gallery_add "$T/web/src/x.png"; echo "$? $(cmp -s "$T/web/src/x.png" "$T/web/up/files/x.png" && echo same) $(mode_of "$T/web/up/files")") 2>/dev/null)"
+check "web: gallery_add copies the file into WEB_DIR/files, a directory only this user can enter, and makes no call" \
+  "$drv_out $(web_ncalls)" "0 same 700 0"
+web_reset
+drv_out="$( (web_env; rm -rf "$T/web/up/files"; gallery_add "$T/web/src/x.png"; cp "$T/web/src/x.png" "$T/web/src/keep.png"; printf 'two' >"$T/web/src/x.png"; gallery_add "$T/web/src/x.png"; r=$?; mv "$T/web/src/keep.png" "$T/web/src/x.png"; echo "$r $(cat "$T/web/up/files/x.png") $(ls -A "$T/web/up/files" | wc -l | tr -d ' ')") 2>/dev/null)"
+check "web: gallery_add of the same name again refreshes the copy" "$drv_out" "0 two 1"
+web_reset
+drv_out="$( (web_env; rm -rf "$T/web/up/files"; gallery_add "$T/web/src/moja książka.pdf"; echo "$? $(cmp -s "$T/web/src/moja książka.pdf" "$T/web/up/files/moja książka.pdf" && echo same)") 2>/dev/null)"
+check "web: gallery_add keeps a name with a space and Polish letters" "$drv_out" "0 same"
+web_reset
+drv_out="$( (web_env; rm -rf "$T/web/up/files"; gallery_add "$T/web/src/none.png"; echo "$? $(ls -A "$T/web/up/files" 2>/dev/null | wc -l | tr -d ' ')") 2>"$T/web/err")"
+check "web: gallery_add of a missing file fails and says so" \
+  "$drv_out $(grep -c 'gallery_add: no such file' "$T/web/err") $(web_ncalls)" "1 0 1 0"
+web_reset
+drv_out="$( (web_env; rm -rf "$T/web/up/files"; unset WEB_DIR; gallery_add "$T/web/src/x.png"; r1=$?; gallery_clear; echo "$r1 $? $([ -e "$T/web/up/files" ] || echo none)") 2>"$T/web/err")"
+check "web: gallery_add and gallery_clear with no driver running fail, and say so" \
+  "$drv_out $(grep -c 'gallery_add: the web driver is not running' "$T/web/err") $(web_ncalls)" "1 1 none 1 0"
+web_reset
+drv_out="$( (web_env; rm -rf "$T/web/up/files"; gallery_add "$T/web/src/.secret"; echo "$? $([ -e "$T/web/up/files/.secret" ] || echo not-copied)") 2>"$T/web/err")"
+check "web: gallery_add refuses a file whose name starts with a dot" \
+  "$drv_out $(grep -c 'gallery_add: a file whose name starts with a dot is not offered: .secret' "$T/web/err")" "1 not-copied 1"
+web_reset
+drv_out="$( (web_env; rm -rf "$T/web/up/files"; gallery_add "$T/web/src/x.png" && gallery_add "$T/web/src/moja książka.pdf" && gallery_clear; echo "$? $([ -d "$T/web/up/files" ] && echo dir) $(ls -A "$T/web/up/files" 2>/dev/null | wc -l | tr -d ' ') $(mode_of "$T/web/up/files")") 2>/dev/null)"
+check "web: gallery_clear empties WEB_DIR/files and keeps it, only for this user, with no call" \
+  "$drv_out $(web_ncalls)" "0 dir 0 700 0"
 web_reset
 drv_out="$( (web_env; keyboard_hide; echo $?) 2>/dev/null)"
 check "web: keyboard_hide has no keyboard to hide" "$drv_out $(web_ncalls)" "0 0"
@@ -1087,6 +1115,8 @@ web_reset
     echo "sock=$(basename "$sock") $([ "$(dirname "$sock")" = "$WEB_DIR" ] && echo in-WEB_DIR) $(mode_of "$WEB_DIR")"
     echo "pid=$([ "$(cat "$WEB_DIR/driver.pid" 2>/dev/null)" = "$(tail -n 1 "$T/web/node-pids")" ] && kill -0 "$(cat "$WEB_DIR/driver.pid")" && echo alive)"
     echo "dir=$WEB_DIR"
+    echo "files=$(node_arg --files-dir) $(mode_of "$WEB_DIR/files")"
+    echo "dl=$(node_arg --downloads-dir)"
   } >>"$R"
   : >"$T/web/calls"
   device_release
@@ -1100,6 +1130,9 @@ check "web preflight: device_check sets the CSS size, the scale and the screensh
 check "web preflight: device_name is the browser and the device it emulates" "$(pre name)" "Chromium 141.0 (Pixel 7)"
 check "web preflight: the socket is driver.sock in WEB_DIR, a directory only this user can enter" "$(pre sock)" "driver.sock in-WEB_DIR 700"
 check "web preflight: driver.pid holds the running driver's pid" "$(pre pid)" "alive"
+check "web preflight: the file chooser's files are WEB_DIR/files, made by device_check for this user only" \
+  "$(pre files)" "$(pre dir)/files 700"
+check "web preflight: downloads go to WEB_DIR/downloads" "$(pre dl)" "$(pre dir)/downloads"
 check "web preflight: the driver is started on driver.mjs, for this shell, the app and the viewport" \
   "$(tail -n 1 "$T/web/node-args" 2>/dev/null | perl -ne 'print "driver.mjs" if m{^args \[[^\]]*/web/driver\.mjs\] }')|$(node_arg --parent)|$(node_arg --app-url)|$(node_arg --viewport)|$(node_arg --shot-width)|$(node_arg --type-delay)|$(grep -c '\[--headed\]' "$T/web/node-args" 2>/dev/null)" \
   "driver.mjs|$$|http://127.0.0.1:8123/|phone|540|60|0"
@@ -1278,6 +1311,53 @@ check "web action: a tap that opens a browser message box" "$(web_act "$tap")" \
 check "web action: a tap that opens a tab" "$(web_act "$tap")" "stuknięcie w (100, 200) — otworzyła się nowa karta|0"
 check "web action: a tap on a field whose picker the screenshot cannot show" "$(web_act "$tap")" \
   "stuknięcie w (100, 200) — to pole otwiera okno wyboru przeglądarki, którego zrzut nie pokazuje [rig]; wpisz wybraną wartość akcją type|0"
+# A file chooser: the files on the device, picked by name with type.
+web_reset
+web_queue act '{"ok":true,"chooser":"opened"}' \
+  '{"ok":true,"picked":"a.zip"}' \
+  '{"ok":true,"files":["a.zip","b.jpg"]}' \
+  '{"ok":true,"files":[]}' \
+  '{"ok":true,"closed":"chooser"}' \
+  '{"ok":true,"chooser":"gone"}' \
+  '{"ok":true,"picked":"a.zip","dialog":{"type":"alert","message":"Uploaded!","default":""}}'
+check "web action: a tap that opens a file chooser" "$(web_act "$tap")" \
+  "stuknięcie w (100, 200) — otworzyło się okno wyboru pliku, którego zrzut nie pokazuje [rig]; nazwę pliku wpisz akcją type|0"
+check "web action: typing into a file chooser picks the file the driver names" "$(web_act '{"type": "type", "text": "a"}')" \
+  "wybrano plik: a.zip|0"
+check "web action: typing a name the chooser does not have lists the files it has" "$(web_act '{"type": "type", "text": "kiwi"}')" \
+  "nie ma pliku „kiwi” — do wyboru: a.zip, b.jpg|1"
+check "web action: typing into a file chooser with no files says there are none" "$(web_act '{"type": "type", "text": "kiwi"}')" \
+  "nie ma pliku „kiwi” — nie ma żadnych plików do wyboru [rig]|1"
+check "web action: back closes a file chooser" "$(web_act '{"type": "back"}')" "Wstecz: okno wyboru pliku zamknięte|0"
+check "web action: a file chooser that went away before the pick" "$(web_act '{"type": "type", "text": "a.zip"}')" \
+  "okno wyboru pliku zamknęło się, zanim wybrano plik|1"
+check "web action: a pick that opens a message box says so" "$(web_act '{"type": "type", "text": "a.zip"}')" \
+  "wybrano plik: a.zip — otworzyło się okno przeglądarki (opis przy następnym ekranie)|0"
+web_reset
+web_queue act "$(jq -cn '{ok: true, files: [range(1; 61) | "f\(.).txt"]}')"
+check "web action: a file chooser's no-match names at most 50 files, the first ones" \
+  "$(web_act '{"type": "type", "text": "kiwi"}' | grep -o 'f[0-9]*\.txt' | sed -n '$=;$p' | tr '\n' ' ')" "50 f50.txt "
+# A download the action started is told with it, whatever the action said.
+web_reset
+web_queue act '{"ok":true,"downloaded":["ksiazka.pdf"]}' \
+  '{"ok":true,"downloaded":["a.pdf","b.pdf"]}' \
+  '{"ok":true,"answered":"accepted","downloaded":["a.pdf"]}' \
+  '{"ok":true,"chooser":"gone","downloaded":["a.pdf"]}'
+check "web action: a tap that downloads a file" "$(web_act "$tap")" "stuknięcie w (100, 200) — pobrano plik: ksiazka.pdf|0"
+check "web action: a tap that downloads two files" "$(web_act "$tap")" "stuknięcie w (100, 200) — pobrano pliki: a.pdf, b.pdf|0"
+check "web action: a message box accepted with OK that starts a download" "$(web_act '{"type": "enter"}')" \
+  "Enter: okno przeglądarki zatwierdzone (OK) — pobrano plik: a.pdf|0"
+check "web action: a download keeps a failed action's return code" "$(web_act '{"type": "type", "text": "a.zip"}')" \
+  "okno wyboru pliku zamknęło się, zanim wybrano plik — pobrano plik: a.pdf|1"
+# A file name with a line break would break the action log's one line.
+web_reset
+web_queue act '{"ok":true,"picked":"a\nb.zip"}' '{"ok":true,"files":["a\nb.zip","c.jpg"]}' '{"ok":true,"downloaded":["x\r\ny.pdf"]}'
+check "web action: a picked file's name with a line break stays on one line" "$(web_act '{"type": "type", "text": "a"}')" \
+  "wybrano plik: a b.zip|0"
+check "web action: a no-match's file names with a line break stay on one line" "$(web_act '{"type": "type", "text": "kiwi"}')" \
+  "nie ma pliku „kiwi” — do wyboru: a b.zip, c.jpg|1"
+check "web action: a downloaded file's name with a line break stays on one line" "$(web_act "$tap")" \
+  "stuknięcie w (100, 200) — pobrano plik: x y.pdf|0"
 web_reset
 web_queue act '{"ok":true,"selected":"Banana"}' '{"ok":true,"options":["Apple","Banana","Cherry"]}'
 check "web action: typing into an open list picks from it" "$(web_act '{"type": "type", "text": "Banana"}')" "wybrano z listy: Banana|0"
@@ -1335,8 +1415,39 @@ check "web notes: an open list, with the chosen item" \
 check "web notes: a list names at most 50 items" \
   "$(web_notes "$(jq -cn '{ok: true, dialog: null, picker: {type: "select", options: [range(1; 61) | {label: "Item \(.)", selected: false}]}}')" |
     grep -o '"Item [0-9]*"' | wc -l | tr -d ' ')" "50"
-check "web notes: a file chooser" "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"file"}}')" \
-  "A file chooser would open here; the test rig cannot pick files [rig]."
+check "web notes: a file chooser names the files on the phone and how to pick one" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"file","files":["a.zip","b.jpg"],"multiple":false},"downloads":[]}')" \
+  'A file chooser is open (the browser shows it outside the page, so it is not on the screenshot). Files on this phone: "a.zip", "b.jpg". To pick one: {"type": "type", "text": "<file name>"}; {"type": "back"} closes it without a file.'
+check "web notes: a file chooser on a desktop viewport, the files on this computer" \
+  "$(WEB_VP=desktop web_notes '{"ok":true,"dialog":null,"picker":{"type":"file","files":["a.zip","b.jpg"],"multiple":true},"downloads":[]}')" \
+  'A file chooser is open (the browser shows it outside the page, so it is not on the screenshot). Files on this computer: "a.zip", "b.jpg". To pick one: {"type": "type", "text": "<file name>"}; {"type": "back"} closes it without a file.'
+check "web notes: a file chooser's file name with a line break stays on one line" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"file","files":["a\nb.zip"],"multiple":false},"downloads":[]}')" \
+  'A file chooser is open (the browser shows it outside the page, so it is not on the screenshot). Files on this phone: "a b.zip". To pick one: {"type": "type", "text": "<file name>"}; {"type": "back"} closes it without a file.'
+check "web notes: a file chooser with no files to pick" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"file","files":[],"multiple":false},"downloads":[]}')" \
+  'A file chooser is open (the browser shows it outside the page, so it is not on the screenshot). There are no files on this phone to pick [rig]. {"type": "back"} closes it.'
+check "web notes: a file chooser names at most 50 files, the first ones" \
+  "$(web_notes "$(jq -cn '{ok: true, dialog: null, picker: {type: "file", files: [range(1; 61) | "f\(.).txt"], multiple: false}, downloads: []}')" |
+    grep -o '"f[0-9]*\.txt"' | sed -n '$=;$p' | tr '\n' ' ')" '50 "f50.txt" '
+check "web notes: a download, with its size" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":null,"downloads":[{"name":"ksiazka.pdf","bytes":1258291,"size":"1.2 MB"}]}')" \
+  'The browser has downloaded a file: "ksiazka.pdf" (1.2 MB). The test rig cannot open downloaded files [rig].'
+check "web notes: a download with no size given has no parenthesis" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":null,"downloads":[{"name":"a.pdf","bytes":12}]}')" \
+  'The browser has downloaded a file: "a.pdf". The test rig cannot open downloaded files [rig].'
+check "web notes: two downloads are two lines" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":null,"downloads":[{"name":"a.pdf","bytes":12,"size":"12 B"},{"name":"b.pdf","bytes":2048,"size":"2 kB"}]}')" \
+  'The browser has downloaded a file: "a.pdf" (12 B). The test rig cannot open downloaded files [rig].
+The browser has downloaded a file: "b.pdf" (2 kB). The test rig cannot open downloaded files [rig].'
+check "web notes: a message box and a download, the box first" \
+  "$(web_notes '{"ok":true,"dialog":{"type":"alert","message":"Saved!","default":""},"picker":null,"downloads":[{"name":"a.pdf","bytes":12,"size":"12 B"}]}')" \
+  'A browser message box is open (it is not on the screenshot): "Saved!". Its only button is OK: answer with {"type": "enter"}.
+The browser has downloaded a file: "a.pdf" (12 B). The test rig cannot open downloaded files [rig].'
+check "web notes: a download's name has its line breaks flattened" \
+  "$(web_notes '{"ok":true,"dialog":null,"picker":null,"downloads":[{"name":"a\nb.pdf","bytes":12}]}')" \
+  'The browser has downloaded a file: "a b.pdf". The test rig cannot open downloaded files [rig].'
+check "web notes: no downloads, nothing said" "[$(web_notes '{"ok":true,"dialog":null,"picker":null,"downloads":[]}')]" "[]"
 check "web notes: a date picker says how to type the date" \
   "$(web_notes '{"ok":true,"dialog":null,"picker":{"type":"date"}}' | grep -c '{"type": "type"')" "1"
 # A real session: told to type "2026-11-21", the persona reported the date

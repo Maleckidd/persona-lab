@@ -75,7 +75,9 @@ DRIVER_ENGINE_FUNCTIONS="device_check device_name device_profile_recover
 #   ui_nodes                     clickable, x1, y1, x2, y2, text, label
 #                                (tab-separated, device px)
 #   tap_dev <x> <y>, keyboard_hide, ui_collect [n]
-#   clipboard_set <file>, gallery_add <img>, gallery_clear
+#   clipboard_set <file>, gallery_add <file>, gallery_clear
+#                                (Android: an image, for the gallery; web: any
+#                                file, for the file chooser)
 DRIVER_HOOK_FUNCTIONS="app_stop app_clear app_set_locale app_start
   ui_nodes tap_dev keyboard_hide ui_collect
   clipboard_set gallery_add gallery_clear"

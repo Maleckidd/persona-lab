@@ -4,6 +4,11 @@
 //   node driver.mjs --socket <path> --parent <pid> --app-url <url>
 //     [--allowed-origins "<origin> …"] [--viewport phone|desktop]
 //     [--shot-width N] [--type-delay ms] [--headed]
+//     [--files-dir <dir>] [--downloads-dir <dir>]
+//
+// --files-dir holds the files a file chooser offers, by name (gallery_add);
+// --downloads-dir is where every finished download is saved. Both default to
+// a directory next to the socket.
 //
 // It answers HTTP on the Unix socket: each request is one JSON object
 // {"cmd": …}, each reply {"ok":true,…} or {"ok":false,"error":"…"} (HTTP 400
@@ -21,7 +26,20 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
-import { normalizeText, formatHints, formatNodesTsv, shotToCss, profileViewport, navAllowed, pickOption, pngSize } from './lib/format.mjs';
+import {
+  normalizeText,
+  formatHints,
+  formatNodesTsv,
+  shotToCss,
+  profileViewport,
+  navAllowed,
+  pickOption,
+  pickFile,
+  safeFileName,
+  uniqueName,
+  formatBytes,
+  pngSize,
+} from './lib/format.mjs';
 import { collectUnits, pickerAt, focusedValue, pickerExample } from './lib/collect.mjs';
 
 // Local time, like the engine's own log lines.
@@ -42,6 +60,8 @@ const { values: A } = parseArgs({
     // For the tests only: a fixed time limit for a typing action.
     'type-timeout-ms': { type: 'string' },
     headed: { type: 'boolean', default: false },
+    'files-dir': { type: 'string' },
+    'downloads-dir': { type: 'string' },
   },
   strict: true,
 });
@@ -54,9 +74,12 @@ const SHOT_WIDTH = Number(A['shot-width']);
 const TYPE_DELAY = Number(A['type-delay']) >= 0 ? Number(A['type-delay']) : 60;
 const TYPE_TIMEOUT_MS = A['type-timeout-ms'] !== undefined ? Number(A['type-timeout-ms']) : null;
 if (!SOCKET || !PARENT || !APP_URL || !(SHOT_WIDTH > 0) || !['phone', 'desktop'].includes(A.viewport)) {
-  log('usage: driver.mjs --socket <path> --parent <pid> --app-url <url> [--viewport phone|desktop] [--shot-width N] [--type-delay ms] [--headed]');
+  log('usage: driver.mjs --socket <path> --parent <pid> --app-url <url> [--viewport phone|desktop] [--shot-width N] [--type-delay ms] [--headed] [--files-dir <dir>] [--downloads-dir <dir>]');
   process.exit(2);
 }
+const DIR = path.dirname(SOCKET);
+const FILES_DIR = A['files-dir'] ?? path.join(DIR, 'files');
+const DOWNLOADS_DIR = A['downloads-dir'] ?? path.join(DIR, 'downloads');
 const allowed = (url) => navAllowed(url, APP_URL, ALLOWED);
 for (const o of ALLOWED) {
   if (!/^https?:\/\/[^/]/i.test(o)) log(`WARNING: --allowed-origins entry "${o}" is not an http(s) origin (scheme://host[:port]) and allows nothing`);
@@ -97,6 +120,12 @@ const S = {
   own: new WeakSet(), // pages this driver opened itself
   dialog: null, // { d, page, type, message, default, promptText }
   picker: null, // { el, type }
+  chooser: null, // { fc, page, multiple, seq }: a file chooser the page opened
+  chooserSeq: 0,
+  downloads: [], // { name, bytes, size, seq }: saved, not told yet
+  saving: new Set(), // { name, seq, epoch, done }: still downloading
+  dlSeq: 0,
+  dlEpoch: 0, // one per fresh context: a download of an older one is not kept
   clipboard: '',
   lastShot: null, // { path, w, h }
   video: null, // { page, path }
@@ -121,6 +150,7 @@ function contextOptions(s) {
     colorScheme: s.dark ? 'dark' : 'light',
     ...(s.locale ? { locale: s.locale } : {}),
     permissions: ['clipboard-read', 'clipboard-write'],
+    acceptDownloads: true,
   };
 }
 
@@ -154,15 +184,35 @@ async function route(r, req) {
   }
 }
 
+// setupPage — every page, the driver's own and the ones the app opens. A
+// filechooser listener also keeps the browser's own file dialog from opening:
+// Playwright intercepts the chooser only while one is registered.
 function setupPage(p) {
   p.on('dialog', (d) => onDialog(p, d));
+  p.on('filechooser', (fc) => onChooser(p, fc));
+  p.on('download', (dl) => onDownload(dl));
   p.on('framenavigated', (f) => {
-    if (f === p.mainFrame() && f.url() !== 'about:blank' && allowed(f.url())) lastAllowed.set(p, f.url());
+    if (f !== p.mainFrame()) return;
+    // A new document takes the chooser's field with it; a same-document
+    // navigation (history.pushState, a router step) leaves it open. Only a
+    // field whose handle no longer answers is let go. Not isConnected: an
+    // input the page made and clicked without adding it is a live chooser.
+    if (S.chooser && S.chooser.page === p) {
+      const c = S.chooser;
+      c.fc
+        .element()
+        .evaluate(() => 0)
+        .catch(() => {
+          if (S.chooser === c) S.chooser = null;
+        });
+    }
+    if (f.url() !== 'about:blank' && allowed(f.url())) lastAllowed.set(p, f.url());
   });
   p.on('close', () => {
     S.stack = S.stack.filter((x) => x !== p);
     if (S.page === p) S.page = S.stack[S.stack.length - 1] ?? null;
     if (S.dialog && S.dialog.page === p) S.dialog = null;
+    if (S.chooser && S.chooser.page === p) S.chooser = null;
     if (S.video && S.video.page === p) S.video = null;
   });
 }
@@ -181,6 +231,72 @@ function onDialog(p, d) {
   }
   S.dialog = { d, page: p, type: d.type(), message: d.message(), default: d.defaultValue(), promptText: null };
   dialogs.emit('open');
+}
+
+// onChooser — a file chooser stays open until the persona picks a file or
+// leaves it. One that is not on the active page is dropped: intercepted, it
+// shows nothing, and the field simply gets no file.
+function onChooser(p, fc) {
+  if (p !== S.page || S.dialog) {
+    log('ignored a file chooser that was not on the active page');
+    return;
+  }
+  S.chooser = { fc, page: p, multiple: fc.isMultiple(), seq: ++S.chooserSeq };
+}
+
+// listFiles — the names a file chooser offers: the regular files in
+// FILES_DIR, no hidden ones, in plain code-unit order.
+function listFiles() {
+  try {
+    return fs
+      .readdirSync(FILES_DIR, { withFileTypes: true })
+      .filter((e) => e.isFile() && !e.name.startsWith('.'))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+// dropChooser — the persona left the chooser without a file. Chromium fires
+// "cancel" on the field when its dialog is dismissed, and an app may reset
+// its upload area on it, so the same event is sent.
+async function dropChooser() {
+  const c = S.chooser;
+  S.chooser = null;
+  if (c) await c.fc.element().evaluate((e) => e.dispatchEvent(new Event('cancel', { bubbles: true }))).catch(() => {});
+}
+
+// onDownload — every download is saved into DOWNLOADS_DIR under a name of
+// its own (the suggested one, made safe and not taken); once it has finished
+// it waits in S.downloads to be told. A download that finishes after a fresh
+// context (another run) is removed instead.
+function onDownload(dl) {
+  let name;
+  try {
+    fs.mkdirSync(DOWNLOADS_DIR, { recursive: true, mode: 0o700 });
+    const taken = [...fs.readdirSync(DOWNLOADS_DIR), ...[...S.saving].map((x) => x.name)];
+    name = uniqueName(safeFileName(dl.suggestedFilename()), taken);
+  } catch (e) {
+    log(`a download could not be saved: ${firstLine(e)}`);
+    dl.cancel().catch(() => {});
+    return;
+  }
+  const file = path.join(DOWNLOADS_DIR, name);
+  const entry = { name, seq: ++S.dlSeq, epoch: S.dlEpoch, done: null };
+  S.saving.add(entry);
+  entry.done = dl
+    .saveAs(file)
+    .then(() => {
+      if (entry.epoch !== S.dlEpoch) {
+        fs.rmSync(file, { force: true });
+        return;
+      }
+      const bytes = fs.statSync(file).size;
+      S.downloads.push({ name, bytes, size: formatBytes(bytes), seq: entry.seq });
+    })
+    .catch((e) => log(`a download failed: ${firstLine(e)}`))
+    .finally(() => S.saving.delete(entry));
 }
 
 async function openContext(storageState) {
@@ -203,6 +319,7 @@ async function closeContext() {
   S.stack = [];
   S.dialog = null;
   S.picker = null;
+  S.chooser = null;
   if (ctx) await ctx.close().catch(() => {});
 }
 
@@ -250,7 +367,8 @@ function needPage() {
 
 // hookPrep — a hook finds the screen as the persona left it. An open message
 // box would make every page call hang, so it is dismissed first. A read
-// (eval, nodes) leaves an open picker alone; anything that acts closes it.
+// (eval, nodes) leaves an open picker or file chooser alone; anything that
+// acts forgets them (no cancel event: a hook is not the persona).
 async function hookPrep({ read = false } = {}) {
   if (S.dialog) {
     log(`a ${S.dialog.type} box was open when a hook needed the page — dismissed`);
@@ -258,7 +376,10 @@ async function hookPrep({ read = false } = {}) {
     S.dialog = null;
     await d.dismiss().catch(() => {});
   }
-  if (!read) S.picker = null;
+  if (!read) {
+    S.picker = null;
+    S.chooser = null;
+  }
 }
 
 // raceDialog(promise) — {} when it settles, {dialog: true} as soon as a message
@@ -395,8 +516,7 @@ function pickerOptions(el) {
   );
 }
 
-// pickerType — the persona's text into the open picker; null when the picker
-// takes no text (a file chooser) and the text is typed as usual.
+// pickerType — the persona's text into the open picker.
 async function pickerType(text) {
   const pk = S.picker;
   if (pk.type === 'select') {
@@ -406,10 +526,6 @@ async function pickerType(text) {
     await pk.el.selectOption({ index: o.index });
     await closePicker();
     return { selected: o.label };
-  }
-  if (pk.type === 'file') {
-    await closePicker();
-    return null;
   }
   const typed = String(text ?? '').trim();
   try {
@@ -431,6 +547,28 @@ async function pickerType(text) {
   }
   await closePicker();
   return { filled: true };
+}
+
+// chooserType — the persona's text names a file for the open chooser. No
+// match leaves it open and says which files there are; a reply names the
+// file only, never where it lies.
+async function chooserType(text) {
+  const names = listFiles();
+  const name = pickFile(names, text);
+  if (!name) return { files: names };
+  const fc = S.chooser.fc;
+  S.chooser = null;
+  S.blockedAt = 0;
+  let r;
+  try {
+    r = await raceDialog(fc.setFiles(path.join(FILES_DIR, name)));
+  } catch (e) {
+    log(`the file chooser did not take the file: ${firstLine(e)}`);
+    return { chooser: 'gone' };
+  }
+  if (r.dialog) return { picked: name, dialog: dialogInfo(), ...(await popupFacts()) };
+  await sleep(300); // the page's change handler, and a tab it opens
+  return { picked: name, ...(await popupFacts()) };
 }
 
 // --- the persona's actions --------------------------------------------------------
@@ -505,7 +643,9 @@ async function popupFacts() {
   for (const p of pending) {
     await p.waitForLoadState('domcontentloaded', { timeout: 3000 }).catch(() => {});
     const url = p.url();
-    if (url === 'about:blank') {
+    // A tab whose only navigation became a download (a PDF link with
+    // target=_blank) has no URL at all: it is a blank tab, not a foreign one.
+    if (url === 'about:blank' || url === '') {
       if (S.blockedAt > 0 || S.blankSeen.has(p)) {
         log('closed a new tab that stayed blank (its navigation was refused, or it had none)');
         await p.close().catch(() => {});
@@ -564,19 +704,41 @@ async function typeText(page, text, signal, progress = { n: 0 }) {
   }
 }
 
+// act — the action, then what it opened in the browser: a file chooser, and
+// the downloads it started (waited for up to 2 s; a slower one is told by the
+// next notes). A download named here is told again by notes, as a browser's
+// own download notice would stay.
 async function act(q, signal) {
+  const c0 = S.chooserSeq;
+  const d0 = S.dlSeq;
   const facts = await actOn(q, signal);
   if (await guardOrigin()) facts.blocked = true;
+  if (S.chooser && S.chooser.seq > c0) facts.chooser = 'opened';
+  const started = [...S.saving].filter((x) => x.seq > d0);
+  if (started.length) await Promise.race([Promise.allSettled(started.map((x) => x.done)), sleep(2000)]);
+  const got = S.downloads.filter((x) => x.seq > d0).map((x) => x.name);
+  if (got.length) facts.downloaded = got;
   return facts;
+}
+
+// dropStaleChooser — a chooser whose page has closed or is no longer the
+// active one cannot take a file any more.
+function dropStaleChooser() {
+  if (S.chooser && (S.chooser.page.isClosed() || S.chooser.page !== S.page)) S.chooser = null;
 }
 
 async function actOn(q, signal) {
   const page = needPage();
   if (S.dialog) return dialogAct(q);
+  dropStaleChooser();
+  if (S.chooser) {
+    if (q.type === 'type') return chooserType(q.text);
+    await dropChooser();
+    if (q.type === 'back') return { closed: 'chooser' };
+  }
   if (S.picker) {
     if (q.type === 'type') {
-      const r = await pickerType(q.text);
-      if (r) return r;
+      return pickerType(q.text);
     } else if (q.type === 'back') {
       await closePicker();
       return { closed: 'picker' };
@@ -689,10 +851,17 @@ async function hints(q) {
   return { lines: s ? s.split('\n') : [] };
 }
 
+// notes — what the browser shows outside the page: a message box, a picker
+// or a file chooser, and the downloads that finished since the last call
+// (told once here; they need nothing from the page, so a box does not hold
+// them back).
 async function notes() {
   let picker = null;
+  dropStaleChooser();
   // With a message box open the page is blocked: nothing is evaluated in it.
-  if (S.picker && !S.dialog) {
+  if (S.chooser && !S.dialog) {
+    picker = { type: 'file', files: listFiles(), multiple: S.chooser.multiple };
+  } else if (S.picker && !S.dialog) {
     picker = { type: S.picker.type };
     const example = await exampleFor(S.picker.type);
     if (example !== undefined) picker.example = example;
@@ -701,7 +870,8 @@ async function notes() {
       picker.options = opts.filter((o) => !o.disabled).map((o) => ({ label: o.label, selected: o.selected }));
     }
   }
-  return { dialog: dialogInfo(), picker };
+  const downloads = S.downloads.splice(0).map(({ name, bytes, size }) => ({ name, bytes, size }));
+  return { dialog: dialogInfo(), picker, downloads };
 }
 
 async function nodes() {
@@ -883,6 +1053,11 @@ const COMMANDS = {
   locale: (q) => setSettings({ locale: q.locale ? String(q.locale) : undefined }),
   context_new: async () => {
     await closeContext();
+    // A fresh context is a fresh install: the last run's downloads go too.
+    S.dlEpoch++;
+    S.downloads = [];
+    S.saving.clear();
+    if (path.dirname(DOWNLOADS_DIR) === DIR) fs.rmSync(DOWNLOADS_DIR, { recursive: true, force: true });
     await openContext();
     await clearClipboard(); // a fresh context is a fresh install: nothing copied yet
     return {};
@@ -984,11 +1159,18 @@ const server = http.createServer((req, res) => {
   });
 });
 
-const DIR = path.dirname(SOCKET);
+// removeFiles — also the file chooser's files and the downloads, when they
+// are in the driver's directory: a session killed with -9 never reaches
+// device_release, which would remove them.
 function removeFiles() {
   for (const f of [SOCKET, path.join(DIR, 'driver.pid')]) {
     try {
       fs.unlinkSync(f);
+    } catch {}
+  }
+  for (const d of [FILES_DIR, DOWNLOADS_DIR]) {
+    try {
+      if (path.dirname(d) === DIR) fs.rmSync(d, { recursive: true, force: true });
     } catch {}
   }
   try {

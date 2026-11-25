@@ -49,6 +49,29 @@
 //     case-insensitive value prefix. First match in list order wins at each
 //     stage; the option object itself is returned. Empty text -> null.
 //
+//   pickFile(names, text) -> one of names | null
+//     The file a typed text means, for a file chooser. text is trimmed and both
+//     sides are NFC-normalized, then: an exact match; else the only
+//     case-insensitive equal name; else the only name containing the text
+//     case-insensitively. Ambiguous or empty text, or no names -> null. The
+//     element of names itself is returned, never the text.
+//
+//   safeFileName(s) -> string
+//     A base name safe to write in a directory: what follows the last / or \,
+//     control characters removed, leading dots stripped, at most 200
+//     characters with the extension kept. Nothing left -> "download".
+//
+//   uniqueName(name, taken) -> string
+//     taken: an iterable of existing names, compared case-insensitively and
+//     NFC-normalized (macOS filesystems ignore case). name itself when free,
+//     else "<stem> (n)<.ext>" with the lowest free n >= 1; only the last
+//     extension is split off.
+//
+//   formatBytes(n) -> string | null
+//     "<n> B" below 1024, "<Math.round(n/1024)> kB" below 1 MB (a kB count
+//     that rounds to 1024 is shown in MB), MB and GB with toFixed(1). Anything
+//     but a finite non-negative number -> null.
+//
 //   pngSize(buf) -> { width, height } | null
 //     Reads the IHDR of a PNG Buffer; null when buf is not a PNG.
 
@@ -62,6 +85,10 @@ import {
   profileViewport,
   navAllowed,
   pickOption,
+  pickFile,
+  safeFileName,
+  uniqueName,
+  formatBytes,
   pngSize,
 } from '../lib/format.mjs';
 import { pickerExample } from '../lib/collect.mjs';
@@ -324,6 +351,166 @@ test('pickOption: nothing matching, or nothing typed, gives null', () => {
   assert.equal(pickOption(opts, 'Mango'), null);
   assert.equal(pickOption(opts, ''), null);
   assert.equal(pickOption([], 'Apple'), null);
+});
+
+// --- pickFile ----------------------------------------------------------------
+
+test('pickFile: an exact match wins over a case-insensitive one', () => {
+  assert.equal(pickFile(['a.zip', 'A.zip'], 'A.zip'), 'A.zip');
+  assert.equal(pickFile(['a.zip', 'A.zip'], 'a.zip'), 'a.zip');
+});
+
+test('pickFile: else the only name equal to the text ignoring case', () => {
+  assert.equal(pickFile(['Photo.JPG', 'a.zip'], 'photo.jpg'), 'Photo.JPG');
+});
+
+test('pickFile: two names equal to the text ignoring case are ambiguous', () => {
+  assert.equal(pickFile(['A.zip', 'a.zip'], 'A.ZIP'), null);
+});
+
+test('pickFile: else the only name containing the text, ignoring case', () => {
+  assert.equal(pickFile(['Photo.JPG', 'a.zip'], 'photo'), 'Photo.JPG');
+  assert.equal(pickFile(['Photo.JPG', 'a.zip'], 'zip'), 'a.zip');
+});
+
+test('pickFile: a text that several names contain is ambiguous', () => {
+  const names = ['report-2024.pdf', 'report-2025.pdf'];
+  assert.equal(pickFile(names, 'report'), null);
+  assert.equal(pickFile(names, '2025'), 'report-2025.pdf');
+});
+
+test('pickFile: an exact match beats a name that also contains the text', () => {
+  assert.equal(pickFile(['a.zip', 'a.zip.bak'], 'a.zip'), 'a.zip');
+});
+
+test('pickFile: a case-insensitive equal name beats a name that contains the text', () => {
+  assert.equal(pickFile(['Notes.txt', 'old notes.txt'], 'notes.txt'), 'Notes.txt');
+});
+
+test('pickFile: the text is trimmed', () => {
+  assert.equal(pickFile(['a.zip'], '  a.zip '), 'a.zip');
+});
+
+test('pickFile: no text, or no files, gives null', () => {
+  for (const t of ['', '   ', null, undefined]) assert.equal(pickFile(['a.zip'], t), null, `text ${JSON.stringify(t)}`);
+  assert.equal(pickFile([], 'a'), null);
+});
+
+test('pickFile: nothing matching gives null, never the text', () => {
+  assert.equal(pickFile(['Photo.JPG', 'a.zip'], 'kiwi'), null);
+});
+
+test('pickFile: Polish letters lower-case too', () => {
+  assert.equal(pickFile(['Książka.pdf'], 'książka'), 'Książka.pdf');
+});
+
+test('pickFile: an NFD name (as macOS may hand it back) matches NFC text, and the original is returned', () => {
+  const nfd = 'Książka.pdf'.normalize('NFD');
+  const nfc = 'Książka.pdf'.normalize('NFC');
+  assert.notEqual(nfd, nfc);
+  const got = pickFile([nfd], nfc);
+  assert.equal(got, nfd);
+  assert.equal(pickFile([nfd], 'książka'.normalize('NFC')), nfd);
+});
+
+// --- safeFileName --------------------------------------------------------------
+
+test('safeFileName keeps a plain name', () => {
+  assert.equal(safeFileName('report.pdf'), 'report.pdf');
+});
+
+test('safeFileName keeps only the base name, with / and \\ as separators', () => {
+  assert.equal(safeFileName('../../etc/passwd'), 'passwd');
+  assert.equal(safeFileName('a\\b.pdf'), 'b.pdf');
+});
+
+test('safeFileName removes control characters', () => {
+  assert.equal(safeFileName('a\nb\t.pdf'), 'ab.pdf');
+});
+
+test('safeFileName strips leading dots', () => {
+  assert.equal(safeFileName('.hidden'), 'hidden');
+});
+
+test('safeFileName strips leading dots behind leading spaces too', () => {
+  assert.equal(safeFileName(' .hidden'), 'hidden');
+  assert.equal(safeFileName(' ..'), 'download');
+  assert.equal(safeFileName(' .'), 'download');
+  assert.equal(safeFileName('a/ ..'), 'download');
+});
+
+test('safeFileName: nothing usable left gives "download"', () => {
+  for (const s of ['', null, undefined, '.', '..', '///']) {
+    assert.equal(safeFileName(s), 'download', `input ${JSON.stringify(s)}`);
+  }
+});
+
+test('safeFileName cuts a long name to 200 characters and keeps the extension', () => {
+  const got = safeFileName('x'.repeat(300) + '.pdf');
+  assert.ok(got.length <= 200, `length ${got.length}`);
+  assert.ok(got.endsWith('.pdf'), got);
+  assert.ok(got.startsWith('x'), got);
+});
+
+// --- uniqueName ------------------------------------------------------------------
+
+test('uniqueName: a free name stays as it is', () => {
+  assert.equal(uniqueName('a.pdf', []), 'a.pdf');
+  assert.equal(uniqueName('a.pdf', ['a (1).pdf']), 'a.pdf');
+});
+
+test('uniqueName: a taken name gets the lowest free number before the extension', () => {
+  assert.equal(uniqueName('a.pdf', ['a.pdf']), 'a (1).pdf');
+  assert.equal(uniqueName('a.pdf', ['a.pdf', 'a (1).pdf']), 'a (2).pdf');
+});
+
+test('uniqueName: taken is any iterable', () => {
+  assert.equal(uniqueName('a.pdf', new Set(['a.pdf', 'a (1).pdf'])), 'a (2).pdf');
+});
+
+test('uniqueName compares ignoring case', () => {
+  assert.equal(uniqueName('a.pdf', ['A.PDF']), 'a (1).pdf');
+  assert.equal(uniqueName('a.pdf', ['A.PDF', 'A (1).PDF']), 'a (2).pdf');
+});
+
+test('uniqueName compares NFC-normalized', () => {
+  assert.equal(uniqueName('Książka.pdf'.normalize('NFC'), ['Książka.pdf'.normalize('NFD')]), 'Książka (1).pdf'.normalize('NFC'));
+});
+
+test('uniqueName: a name with no extension gets the number at the end', () => {
+  assert.equal(uniqueName('README', ['README']), 'README (1)');
+});
+
+test('uniqueName splits off the last extension only', () => {
+  assert.equal(uniqueName('archive.tar.gz', ['archive.tar.gz']), 'archive.tar (1).gz');
+});
+
+// --- formatBytes ---------------------------------------------------------------------
+
+test('formatBytes: bytes below 1024', () => {
+  assert.equal(formatBytes(0), '0 B');
+  assert.equal(formatBytes(1), '1 B');
+  assert.equal(formatBytes(1023), '1023 B');
+});
+
+test('formatBytes: kB, rounded to a whole number', () => {
+  assert.equal(formatBytes(1024), '1 kB');
+  assert.equal(formatBytes(1536), '2 kB');
+  assert.equal(formatBytes(5000), '5 kB');
+});
+
+test('formatBytes: a kB count that rounds to 1024 is shown in MB', () => {
+  assert.equal(formatBytes(1048575), '1.0 MB');
+});
+
+test('formatBytes: MB and GB with one decimal', () => {
+  assert.equal(formatBytes(1048576), '1.0 MB');
+  assert.equal(formatBytes(1258291), '1.2 MB');
+  assert.equal(formatBytes(5 * 1024 ** 3), '5.0 GB');
+});
+
+test('formatBytes: a negative number, NaN, a string or nothing gives null', () => {
+  for (const n of [-1, NaN, '12', undefined]) assert.equal(formatBytes(n), null, `input ${String(n)}`);
 });
 
 // --- pngSize -----------------------------------------------------------------

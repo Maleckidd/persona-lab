@@ -162,8 +162,10 @@ export function collectUnits({ labels }) {
 }
 
 // pickerAt({ x, y }) — the native picker a tap at this CSS point would open,
-// as { type, el }: type "select" (a drop-down list), a date-like input type,
-// "color" or "file", el the field. null for anything else.
+// as { type, el }: type "select" (a drop-down list), a date-like input type
+// or "color", el the field. null for anything else. A file input is not a
+// picker here: the tap goes through and the browser's file chooser is caught
+// by the driver's filechooser listener.
 export function pickerAt({ x, y }) {
   let el = document.elementFromPoint(x, y);
   while (el && el.shadowRoot) {
@@ -178,7 +180,7 @@ export function pickerAt({ x, y }) {
   if (!c || c.disabled) return null;
   if (c.tagName === 'SELECT') return c.multiple || c.size > 1 ? null : { type: 'select', el: c };
   const t = (c.type || '').toLowerCase();
-  return ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'file'].includes(t) ? { type: t, el: c } : null;
+  return ['date', 'time', 'datetime-local', 'month', 'week', 'color'].includes(t) ? { type: t, el: c } : null;
 }
 
 // focusedValue() — what the focused field holds (null when no field has

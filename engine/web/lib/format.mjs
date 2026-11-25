@@ -1,6 +1,7 @@
 // Pure helpers of the web driver: text, boxes, coordinates, the profile's
-// viewport, the navigation rule, the option picker and the PNG header. No
-// dependencies, no browser: test/unit.test.mjs covers every one of them.
+// viewport, the navigation rule, the option picker, the file chooser's pick,
+// the names and sizes of downloads, and the PNG header. No dependencies, no
+// browser: test/unit.test.mjs covers every one of them.
 
 // normalizeText(s) — private-use glyphs (icon fonts) dropped, every run of
 // whitespace (NBSP included) collapsed to one space, trimmed.
@@ -107,6 +108,78 @@ export function pickOption(options, text) {
     options.find((o) => low(o.value).startsWith(t)) ??
     null
   );
+}
+
+// pickFile(names, text) — the file a typed text means in a file chooser: an
+// exact match, else the only name equal ignoring case, else the only name
+// that contains the text ignoring case; null for none or more than one. Both
+// sides are compared NFC-normalized (macOS may hand back NFD names), and the
+// element of names itself is returned, so the text never becomes a path.
+export function pickFile(names, text) {
+  const t = String(text ?? '').trim().normalize('NFC');
+  if (t === '') return null;
+  const list = names.map((n) => ({ n, c: String(n).normalize('NFC') }));
+  const exact = list.find((x) => x.c === t);
+  if (exact) return exact.n;
+  const tl = t.toLowerCase();
+  const only = (xs) => (xs.length === 1 ? xs[0].n : null);
+  const equal = list.filter((x) => x.c.toLowerCase() === tl);
+  if (equal.length) return only(equal);
+  return only(list.filter((x) => x.c.toLowerCase().includes(tl)));
+}
+
+// splitExt(name) — [stem, ".ext"] at the last dot; a name with no dot (or
+// only a leading one) has no extension.
+function splitExt(name) {
+  const i = name.lastIndexOf('.');
+  return i > 0 ? [name.slice(0, i), name.slice(i)] : [name, ''];
+}
+
+// safeFileName(s) — a name a download can be written under in a directory:
+// what follows the last / or \, control characters removed, leading dots
+// stripped (no hidden files, no "."/".."), at most 200 characters with the
+// extension kept; "download" when nothing is left.
+export function safeFileName(s) {
+  let n = String(s ?? '')
+    .split(/[/\\]/)
+    .pop()
+    .replace(/\p{Cc}/gu, '')
+    .trim()
+    .replace(/^\.+/, '')
+    .trim();
+  if (n === '') return 'download';
+  if (n.length > 200) {
+    let [stem, ext] = splitExt(n);
+    if (ext.length > 20) [stem, ext] = [n, ''];
+    n = stem.slice(0, 200 - ext.length) + ext;
+  }
+  return n;
+}
+
+// uniqueName(name, taken) — name when no name in taken is the same ignoring
+// case and Unicode form (macOS file systems ignore both), else
+// "<stem> (n)<.ext>" with the lowest free n; only the last extension is split.
+export function uniqueName(name, taken) {
+  const key = (s) => String(s).normalize('NFC').toLowerCase();
+  const used = new Set([...taken].map(key));
+  if (!used.has(key(name))) return name;
+  const [stem, ext] = splitExt(name);
+  for (let i = 1; ; i++) {
+    const c = `${stem} (${i})${ext}`;
+    if (!used.has(key(c))) return c;
+  }
+}
+
+// formatBytes(n) — a size as a person reads it: "<n> B", whole kB, then MB
+// and GB with one decimal; null for anything but a number of 0 or more.
+export function formatBytes(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) return null;
+  if (n < 1024) return `${n} B`;
+  const kb = Math.round(n / 1024);
+  if (kb < 1024) return `${kb} kB`;
+  const mb = (n / 1024 ** 2).toFixed(1);
+  if (Number(mb) < 1024) return `${mb} MB`;
+  return `${(n / 1024 ** 3).toFixed(1)} GB`;
 }
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];

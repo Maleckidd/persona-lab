@@ -50,7 +50,8 @@ reset_app() {
 # before the persona starts. For what a restart would lose: a share intent
 # (adbs shell am start …), or clipboard_set <file> followed by app_start.
 # gallery_add <image> adds a photo the persona "already has"; gallery_clear
-# removes the ones earlier studies left.
+# removes the ones earlier studies left. On web, gallery_add <file> adds any
+# file to the ones the browser's file chooser offers, for this session.
 
 # Optional, and worth the effort: capture_state <before|after> <state> <lang> —
 # prints, as plain text or Markdown, what is stored in the app right now. With
@@ -81,7 +82,7 @@ reset_app() {
 #   web_eval <js-expression>   evaluates it in the page; a string as it is,
 #                              anything else as JSON
 #   web_goto <path-or-url>     opens it, resolved against APP_URL
-# gallery_add and gallery_clear fail on web: there is no photo gallery.
+# Downloads are saved in "$WEB_DIR/downloads" (emptied by app_clear).
 #
 # capture_state() {
 #   app_stop
