@@ -417,13 +417,34 @@ function toCss(page, x, y) {
   return shotToCss(Number(x), Number(y), { ratio: vp.width / pngW, width: vp.width, height: vp.height });
 }
 
-async function touch(page, type, points) {
+async function cdpFor(page) {
   let c = cdp.get(page);
   if (!c) {
     c = await page.context().newCDPSession(page);
     cdp.set(page, c);
   }
+  return c;
+}
+
+async function touch(page, type, points) {
+  const c = await cdpFor(page);
   await c.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p) => ({ x: p.x, y: p.y })) });
+}
+
+// mouseRaw — a mouse event sent straight to the browser. A drag made with
+// page.mouse goes through Playwright's drag interception, which never
+// returns when the drag starts over a sandboxed iframe (a framed preview):
+// the action timed out and every mouse action after it hung.
+async function mouseRaw(page, type, p, pressed) {
+  const c = await cdpFor(page);
+  await c.send('Input.dispatchMouseEvent', {
+    type,
+    x: p.x,
+    y: p.y,
+    button: pressed || type !== 'mouseMoved' ? 'left' : 'none',
+    buttons: pressed ? 1 : 0,
+    clickCount: type === 'mouseMoved' ? 0 : 1,
+  });
 }
 
 async function tapAt(page, c) {
@@ -448,13 +469,13 @@ async function dragFrom(page, a, b, ms) {
   const n = 12;
   const at = (i) => ({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n });
   if (DESKTOP) {
-    await page.mouse.move(a.x, a.y);
-    await page.mouse.down();
+    await mouseRaw(page, 'mouseMoved', a, false);
+    await mouseRaw(page, 'mousePressed', a, true);
     for (let i = 1; i <= n; i++) {
-      await page.mouse.move(at(i).x, at(i).y);
+      await mouseRaw(page, 'mouseMoved', at(i), true);
       await sleep(ms / n);
     }
-    await page.mouse.up();
+    await mouseRaw(page, 'mouseReleased', b, false);
     return;
   }
   await touch(page, 'touchStart', [a]);

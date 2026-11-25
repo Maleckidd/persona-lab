@@ -319,7 +319,7 @@ repo_claude() {
   ) >"$out" 2>"$out.stderr"
   local rc=$?
   [ -s "$out.stderr" ] || rm -f "$out.stderr"
-  jq -r '.result // empty' "$out" 2>/dev/null
+  json_result "$out"
   return $rc
 }
 
@@ -400,12 +400,34 @@ web_claude() {
   rc=$?
   rmdir "$sandbox" 2>/dev/null
   [ -s "$out.stderr" ] || rm -f "$out.stderr"
-  jq -r '.result // empty' "$out" 2>/dev/null
+  json_result "$out"
   return $rc
 }
 
 # result_text <transcript.jsonl> — the final answer of a stream-json run.
-result_text() { jq -rs '[.[] | select(.type == "result")] | last | .result // empty' "$1" 2>/dev/null; }
+# Nothing, and a warning, when the CLI reported an error: its "result" is
+# then the error message itself (a hit usage limit once became a session's
+# synthesis.md, and the judge's verdict).
+result_text() {
+  local err
+  err="$(jq -rs '[.[] | select(.type == "result")] | last | select(.is_error == true) | .result // "error"' "$1" 2>/dev/null)"
+  if [ -n "$err" ]; then
+    log "WARNING: a model call failed: $(printf '%s' "$err" | tr '\n' ' ' | head -c 200)"
+    return 0
+  fi
+  jq -rs '[.[] | select(.type == "result")] | last | .result // empty' "$1" 2>/dev/null
+}
+
+# json_result <out.json> — the same for a --output-format json run.
+json_result() {
+  local err
+  err="$(jq -r 'select(.is_error == true) | .result // "error"' "$1" 2>/dev/null)"
+  if [ -n "$err" ]; then
+    log "WARNING: a model call failed: $(printf '%s' "$err" | tr '\n' ' ' | head -c 200)"
+    return 0
+  fi
+  jq -r '.result // empty' "$1" 2>/dev/null
+}
 # result_cost <transcript.jsonl> — its cost in USD (0 when absent).
 result_cost() { jq -rs '[.[] | select(.type == "result")] | last | .total_cost_usd // 0' "$1" 2>/dev/null || echo 0; }
 

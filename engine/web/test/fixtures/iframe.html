@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preview in a sandboxed frame</title>
+<style>
+  body { font-family: sans-serif; margin: 0; padding: 16px; }
+  iframe { width: 600px; height: 500px; border: 1px solid #ccc; }
+  ul { list-style: none; padding: 0; }
+  li { padding: 8px; border: 1px solid #ddd; margin: 4px 0; user-select: none; touch-action: none; }
+</style>
+</head>
+<body>
+<!-- A framed preview: inert markup in an iframe with sandbox="" (no
+     scripts, no same origin). A mouse drag that starts over it once hung the
+     driver. -->
+<iframe id="preview" sandbox="" title="Preview" srcdoc="<!doctype html><body style='font:16px serif;padding:24px'><h1>Szarlotka</h1><p>Posiekaj mąkę z masłem, dodaj cukier puder i żółtka, szybko zagnieć. Podziel na dwie części i schłodź godzinę.</p><p>Jabłka zetrzyj, odciśnij, podduś z cynamonem.</p></body>"></iframe>
+<p id="drags">drags: 0</p>
+<!-- A pointer-driven reorder, as @dnd-kit does it: the drag must still move it. -->
+<ul id="list"><li data-n="a">Alpha</li><li data-n="b">Beta</li></ul>
+<script>
+  let from = null;
+  const list = document.getElementById('list');
+  list.addEventListener('pointerdown', (e) => { from = e.target.closest('li'); });
+  window.addEventListener('pointerup', (e) => {
+    const to = document.elementFromPoint(e.clientX, e.clientY)?.closest('li');
+    if (from && to && from !== to) { list.insertBefore(from, to); document.getElementById('drags').textContent = 'drags: 1'; }
+    from = null;
+  });
+</script>
+</body>
+</html>

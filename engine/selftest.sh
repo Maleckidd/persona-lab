@@ -82,6 +82,21 @@ row() {
   printf '%s\n' "$*"
 }
 
+# --- a model call's answer -----------------------------------------------------------
+#
+# A hit usage limit comes back from the CLI as a "success" result with
+# is_error true and the message as its text; it once became a synthesis.md.
+printf '%s\n' '{"type":"system"}' '{"type":"result","is_error":false,"result":"the answer"}' >"$T/ok.jsonl"
+printf '%s\n' '{"type":"system"}' '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You have hit your limit"}' >"$T/err.jsonl"
+printf '%s\n' '{"type":"result","is_error":false,"result":"the answer"}' >"$T/ok.json"
+printf '%s\n' '{"type":"result","is_error":true,"result":"You have hit your limit"}' >"$T/err.json"
+check "model answer: a stream-json result is its text, an error result is nothing and a warning" \
+  "$(result_text "$T/ok.jsonl" 2>/dev/null)|$(result_text "$T/err.jsonl" 2>/dev/null)|$(result_text "$T/err.jsonl" 2>&1 >/dev/null | grep -c 'a model call failed: You have hit your limit')" \
+  "the answer||1"
+check "model answer: the same for a json result" \
+  "$(json_result "$T/ok.json" 2>/dev/null)|$(json_result "$T/err.json" 2>/dev/null)|$(json_result "$T/err.json" 2>&1 >/dev/null | grep -c 'a model call failed')" \
+  "the answer||1"
+
 # --- rig incidents ---------------------------------------------------------------
 
 mkdir -p "$T/run/steps"

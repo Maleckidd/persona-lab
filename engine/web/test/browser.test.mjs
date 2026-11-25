@@ -738,6 +738,33 @@ test('desktop: 1280x720, and a mouse click works', async () => {
   }
 });
 
+test('desktop: a mouse drag that starts over a sandboxed iframe returns, and the next actions run', async () => {
+  // Playwright's own mouse drag never returned over a framed preview
+  // (an iframe with sandbox=""), and every mouse action after it hung.
+  const d = await startDriver({ viewport: 'desktop', appUrl: APP });
+  try {
+    await fresh(d);
+    ok(await d.call({ cmd: 'goto', url: '/iframe.html' }));
+    await sleep(500);
+    const box = await evalIn(d, "(() => { const r = document.getElementById('preview').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2), Math.round(r.top + 40)]; })()");
+    for (let i = 0; i < 2; i++) {
+      const t0 = Date.now();
+      ok(await d.call({ cmd: 'act', type: 'swipe', x1: box[0], y1: box[1], x2: box[0], y2: box[2], persona: true }));
+      assert.ok(Date.now() - t0 < 5000, `drag ${i + 1} took ${Date.now() - t0} ms`);
+    }
+    const t0 = Date.now();
+    ok(await d.call({ cmd: 'act', type: 'scroll', direction: 'down', persona: true }));
+    assert.ok(Date.now() - t0 < 5000, `the scroll after the drags took ${Date.now() - t0} ms`);
+    // A pointer-driven reorder still works with the same drag.
+    await evalIn(d, 'scrollTo(0, 0)');
+    const li = await evalIn(d, "[...document.querySelectorAll('#list li')].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left + 40), Math.round(r.top + r.height / 2)]; })");
+    ok(await d.call({ cmd: 'act', type: 'swipe', x1: li[1][0], y1: li[1][1], x2: li[0][0], y2: li[0][1], persona: true }));
+    assert.equal(await evalIn(d, "[...document.querySelectorAll('#list li')].map((e) => e.dataset.n).join('')"), 'ba');
+  } finally {
+    await stopDriver(d);
+  }
+});
+
 test('lifecycle: the driver stops when its session shell is gone, and on quit', async () => {
   const shell = spawn('sleep', ['60'], { stdio: 'ignore' });
   const d = await startDriver({ appUrl: APP, parent: shell.pid });
