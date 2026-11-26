@@ -131,6 +131,7 @@ platform_terms() {
     T_RIG_WHERE="in a Chromium browser driven by Playwright"
     T_RIG_EXTRA=' A turn whose action ends with "[rig]" hit what this rig cannot show (a list, a date picker or a file chooser the browser opens outside the page, or a downloaded file it cannot open): a problem that rests only on it is an artifact; list it there too.'
     T_BACK_NOTE="(the browser's Back)"
+    T_SCROLL_NOTE='(or "up"; add "x" and "y" to scroll the part of the screen under that point, such as a framed area that scrolls on its own)'
     T_EXTRA_ACTIONS='- {"type": "paste"}    (paste what you have copied into the field that has focus)
 - {"type": "delete", "count": 5}    (Backspace that many times in the field that has focus: erases the characters before the cursor)'
     if [ "${WEB_VIEWPORT:-phone}" = desktop ]; then
@@ -166,12 +167,13 @@ platform_terms() {
     T_RIG_WHERE="on an Android emulator"
     T_RIG_EXTRA=""
     T_BACK_NOTE="(the phone's system Back)"
+    T_SCROLL_NOTE='(or "up")'
     T_EXTRA_ACTIONS=""
   fi
   export T_APP_KIND T_USING_ON T_LISTING T_LISTING_WHEN T_LISTING_TAG T_LISTING_CAPS \
     T_LISTING_HEADING T_SCREEN T_HANDS T_ON_DEVICE T_DEVICE_NOUN T_KEYBOARD_RULE \
     T_SYSTEM_RULE T_LIMITS_RULE T_MATERIALS_LIMIT T_JUDGE_KEYBOARD_RULE T_RIG_WHERE \
-    T_RIG_EXTRA T_BACK_NOTE T_EXTRA_ACTIONS
+    T_RIG_EXTRA T_BACK_NOTE T_SCROLL_NOTE T_EXTRA_ACTIONS
 }
 
 # strip_preamble <file> — drops what a model said before the document it was

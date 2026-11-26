@@ -488,20 +488,30 @@ async function dragFrom(page, a, b, ms) {
 
 // scroll — as on Android: a drag from 70% to 30% of the height (down) or back;
 // on desktop the mouse wheel by as much, at the centre.
-async function scroll(page, direction) {
+async function scroll(page, direction, at = null) {
   const vp = page.viewportSize();
-  const cx = vp.width / 2;
-  const top = vp.height * 0.3;
-  const bottom = vp.height * 0.7;
+  const span = vp.height * 0.4;
   if (DESKTOP) {
-    await page.mouse.move(cx, vp.height / 2);
-    await page.mouse.wheel(0, (direction === 'up' ? -1 : 1) * (bottom - top));
+    // The wheel scrolls what is under the pointer: the page at the centre,
+    // or a framed area (a preview, a panel) when the persona names a point.
+    await page.mouse.move(at ? at.x : vp.width / 2, at ? at.y : vp.height / 2);
+    await page.mouse.wheel(0, (direction === 'up' ? -1 : 1) * span);
     await sleep(300);
-  } else if (direction === 'up') {
-    await dragFrom(page, { x: cx, y: top }, { x: cx, y: bottom }, 500);
-  } else {
-    await dragFrom(page, { x: cx, y: bottom }, { x: cx, y: top }, 500);
+    return;
   }
+  // A touch drag over 40 % of the height: from 70 % to 30 % (down) or back.
+  // With a point the finger goes down on it, as a person puts it on the panel
+  // they mean (a drag that starts outside the panel scrolls the page), and
+  // moves as far as the screen allows.
+  if (at) {
+    const end = direction === 'up' ? Math.min(at.y + span, vp.height - 8) : Math.max(at.y - span, 8);
+    await dragFrom(page, at, { x: at.x, y: end }, 500);
+    return;
+  }
+  const top = { x: vp.width / 2, y: vp.height * 0.3 };
+  const bottom = { x: vp.width / 2, y: vp.height * 0.7 };
+  if (direction === 'up') await dragFrom(page, top, bottom, 500);
+  else await dragFrom(page, bottom, top, 500);
 }
 
 // --- native pickers ---------------------------------------------------------------
@@ -810,7 +820,7 @@ async function actOn(q, signal) {
       r = await raceDialog(dragFrom(page, toCss(page, q.x1, q.y1), toCss(page, q.x2, q.y2), 400));
       break;
     case 'scroll':
-      r = await raceDialog(scroll(page, q.direction === 'up' ? 'up' : 'down'));
+      r = await raceDialog(scroll(page, q.direction === 'up' ? 'up' : 'down', q.x != null && q.y != null ? toCss(page, q.x, q.y) : null));
       break;
     case 'type': {
       const stop = new AbortController();

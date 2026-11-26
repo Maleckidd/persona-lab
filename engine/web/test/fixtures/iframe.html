@@ -6,7 +6,7 @@
 <title>Preview in a sandboxed frame</title>
 <style>
   body { font-family: sans-serif; margin: 0; padding: 16px; }
-  iframe { width: 600px; height: 500px; border: 1px solid #ccc; }
+  iframe { width: 100%; max-width: 600px; height: 500px; border: 1px solid #ccc; box-sizing: border-box; }
   ul { list-style: none; padding: 0; }
   li { padding: 8px; border: 1px solid #ddd; margin: 4px 0; user-select: none; touch-action: none; }
 </style>
@@ -19,6 +19,12 @@
 <p id="drags">drags: 0</p>
 <!-- A pointer-driven reorder, as @dnd-kit does it: the drag must still move it. -->
 <ul id="list"><li data-n="a">Alpha</li><li data-n="b">Beta</li></ul>
+<!-- A panel that scrolls on its own: a scroll at a point inside it moves it,
+     not the page. -->
+<div id="pane" style="height: 220px; overflow: auto; border: 1px solid #999; margin: 12px 0;">
+  <div style="height: 1600px; background: linear-gradient(#fff, #cde);">Pane content</div>
+</div>
+<div style="height: 1400px;">Below the pane</div>
 <script>
   let from = null;
   const list = document.getElementById('list');

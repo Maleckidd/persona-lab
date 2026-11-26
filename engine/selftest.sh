@@ -668,7 +668,7 @@ check "prompts: on web the persona is offered paste, delete, and the browser's B
   '- {"type": "tap", "x": 120, "y": 560}
 - {"type": "long_press", "x": 120, "y": 560}
 - {"type": "swipe", "x1": 270, "y1": 900, "x2": 270, "y2": 300}
-- {"type": "scroll", "direction": "down"}   (or "up")
+- {"type": "scroll", "direction": "down"}   (or "up"; add "x" and "y" to scroll the part of the screen under that point, such as a framed area that scrolls on its own)
 - {"type": "type", "text": "text to type into the field that has focus"}
 - {"type": "paste"}    (paste what you have copied into the field that has focus)
 - {"type": "delete", "count": 5}    (Backspace that many times in the field that has focus: erases the characters before the cursor)
@@ -1310,6 +1310,13 @@ web_reset
 check "web action: paste" "$(web_act '{"type": "paste"}') $(web_last)" "wklejono ze schowka|0 $(sorted '{"cmd":"act","type":"paste","persona":true}')"
 web_queue act '{"ok":true,"pasted":false}'
 check "web action: paste with nothing on the clipboard" "$(web_act '{"type": "paste"}')" "schowek jest pusty|0"
+web_reset
+check "web action: scroll at a point names the point and sends it" \
+  "$(web_act '{"type": "scroll", "direction": "down", "x": 400, "y": 300}') $(web_last)" \
+  "przewinięcie (down) w punkcie (400, 300)|0 $(sorted '{"cmd":"act","type":"scroll","direction":"down","x":400,"y":300,"persona":true}')"
+web_reset
+check "web action: scroll at a point off the screenshot is refused, not sent" \
+  "$(web_act '{"type": "scroll", "direction": "up", "x": 99999, "y": 5}' | cut -d' ' -f1-2) $(web_ncalls)" "niepoprawne współrzędne 0"
 web_reset
 check "web action: delete presses Backspace the number of times asked" \
   "$(web_act '{"type": "delete", "count": 7}') $(web_last)" \

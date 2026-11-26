@@ -27,7 +27,7 @@ persona_actions() {
   case "$avoid" in *" long_press "*) ;; *) printf '%s\n' '- {"type": "long_press", "x": 120, "y": 560}' ;; esac
   case "$avoid" in *" swipe "*) ;; *) printf '%s\n' '- {"type": "swipe", "x1": 270, "y1": 900, "x2": 270, "y2": 300}' ;; esac
   printf '%s\n' \
-    '- {"type": "scroll", "direction": "down"}   (or "up")' \
+    '- {"type": "scroll", "direction": "down"}   '"${T_SCROLL_NOTE:-(or \"up\")}" \
     '- {"type": "type", "text": "text to type into the field that has focus"}'
   [ -z "${T_EXTRA_ACTIONS:-}" ] || printf '%s\n' "$T_EXTRA_ACTIONS"
   printf '%s\n' \

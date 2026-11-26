@@ -765,6 +765,28 @@ test('desktop: a mouse drag that starts over a sandboxed iframe returns, and the
   }
 });
 
+test('scroll at a point: the panel under it moves, not the page (desktop and phone)', async () => {
+  const d = await startDriver({ viewport: 'desktop', appUrl: APP });
+  try {
+    for (const drv of [d, phone]) {
+      await fresh(drv);
+      ok(await drv.call({ cmd: 'goto', url: '/iframe.html' }));
+      await sleep(300);
+      // The pane's centre in screenshot pixels: CSS times the shot/CSS ratio.
+      const [cx, cy] = await evalIn(drv, "(() => { const p = document.getElementById('pane'); p.scrollIntoView({ block: 'center' }); const r = p.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()");
+      const dev = ok(await drv.call({ cmd: 'device' }));
+      const k = dev.shot_w / dev.css_w;
+      const y0 = await evalIn(drv, 'scrollY');
+      ok(await drv.call({ cmd: 'act', type: 'scroll', direction: 'down', x: Math.round(cx * k), y: Math.round(cy * k), persona: true }));
+      await sleep(400);
+      assert.ok((await evalIn(drv, "document.getElementById('pane').scrollTop")) > 50, 'the pane scrolled');
+      assert.equal(await evalIn(drv, 'scrollY'), y0, 'the page stayed');
+    }
+  } finally {
+    await stopDriver(d);
+  }
+});
+
 test('lifecycle: the driver stops when its session shell is gone, and on quit', async () => {
   const shell = spawn('sleep', ['60'], { stdio: 'ignore' });
   const d = await startDriver({ appUrl: APP, parent: shell.pid });

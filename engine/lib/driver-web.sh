@@ -409,8 +409,17 @@ perform_action() {
     scroll)
       dir="$(jq -r '.direction // "down"' <<<"$a")"
       [ "$dir" = up ] || dir=down
-      body="$(jq -cn --arg d "$dir" '{cmd: "act", type: "scroll", direction: $d, persona: true}')"
-      desc="przewinięcie ($dir)"
+      x="$(jq -r '.x // empty' <<<"$a")"
+      y="$(jq -r '.y // empty' <<<"$a")"
+      if [ -n "$x$y" ]; then
+        # A point: scroll what is under it (a framed preview, a panel).
+        valid_xy "$x" "$y" || { echo "niepoprawne współrzędne ($x, $y) — obraz ma ${SHOT_WIDTH}x${SHOT_HEIGHT} px"; return 1; }
+        body="$(jq -cn --arg d "$dir" --argjson x "$x" --argjson y "$y" '{cmd: "act", type: "scroll", direction: $d, x: $x, y: $y, persona: true}')"
+        desc="przewinięcie ($dir) w punkcie ($x, $y)"
+      else
+        body="$(jq -cn --arg d "$dir" '{cmd: "act", type: "scroll", direction: $d, persona: true}')"
+        desc="przewinięcie ($dir)"
+      fi
       ;;
     type)
       text="$(jq -r '.text // ""' <<<"$a")"
