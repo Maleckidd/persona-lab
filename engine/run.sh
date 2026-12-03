@@ -12,9 +12,11 @@
 #   4. personas      generated from the public brief alone (or --personas-file)
 #   5. runs          for each persona × run: reset app → video → persona loop → report
 #                    → the app's end state is read and checked against the needs
-#   6. synthesis     one agent merges everything into synthesis.md; it reads the
-#                    repo, or only SYNTHESIS_SCOPE when the config sets one. Its
-#                    findings go into the ledger (history/findings.json).
+#                    → funnel.json per run, funnel.md per session (lib/funnel.sh)
+#   6. synthesis     one agent merges everything into synthesis.md; it reads
+#                    funnel.md and the repo, or only SYNTHESIS_SCOPE when the
+#                    config sets one. Its findings go into the ledger
+#                    (history/findings.json).
 #   7. calibration   only with --seeded: recall on defects planted in this build
 #
 # Options:
@@ -52,6 +54,8 @@ source "$DIR/lib/persona-loop.sh"
 source "$DIR/lib/history.sh"
 # shellcheck source=lib/verify.sh
 source "$DIR/lib/verify.sh"
+# shellcheck source=lib/funnel.sh
+source "$DIR/lib/funnel.sh"
 # shellcheck source=lib/ledger.sh
 source "$DIR/lib/ledger.sh"
 # shellcheck source=lib/calibration.sh
@@ -110,6 +114,9 @@ while [ $# -gt 0 ]; do
 done
 
 resolve_claude
+# The app's flow stages for the funnel, if the config has any: a bad file stops
+# here, before anything runs.
+funnel_stages_load
 
 # --- 6. synthesis (defined first so --synthesize-only can jump to it) ----------
 
@@ -120,6 +127,9 @@ calibration_filled() {
 
 synthesize() {
   local session="$1" list="" d
+  # The funnel first, from the runs' own files: the synthesis reads funnel.md.
+  # Rewritten every time, so --synthesize-only gives an older session one too.
+  write_funnel "$session"
   for d in "$session"/*/run-*/; do
     [ -f "$d/report.md" ] && list="$list ${d#"$APP_REPO"/}report.md"
   done
@@ -328,6 +338,8 @@ log "outcomes: $(jq -r '.runs | map(select(.outcome != "skipped")) |
   "confirmed by the end state: \(map(select(.verified == "met")) | length), " +
   "overclaimed: \(map(select(.self_report == "overclaimed")) | length), " +
   "tainted by the rig: \(map(select(.tainted == true)) | length)"' "$SESSION/summary.json")"
+write_funnel "$SESSION"
+[ ! -s "$SESSION/funnel.md" ] || log "funnel → $SESSION/funnel.md"
 
 # --- 6. synthesis ---------------------------------------------------------------------------
 

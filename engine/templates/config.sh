@@ -121,5 +121,12 @@ SYNTHESIS_FOCUS=""           # extra instruction for a study aimed at one featur
 STALL_SECONDS=180            # a turn slower than this is a rig incident (host asleep, hung call)
 TYPE_CALL_SECONDS=5          # typing slower than this per word or line break is one too (letters get lost)
 
+# Optional: the app's flow stages for the funnel (docs/writing-a-config.md),
+# in funnel-stages.json next to this file: an ordered list of
+#   [{"id": "list", "label": "Notes list", "pattern": "My notes"}, …]
+# where pattern is a regex matched, ignoring case, against each line of the
+# screen texts the persona got (needs UI_HINTS other than none).
+# FUNNEL_STAGES_FILE="$CONFIG_DIR/funnel-stages.json"
+
 # Phrases that exist only in the repo's code/docs (class names, internal terms).
 ISOLATION_SENTINELS=""

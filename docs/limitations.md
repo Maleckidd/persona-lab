@@ -61,12 +61,14 @@ recipe was saved correctly and he left unable to confirm it. Until an
 overclaim is caught in a real session, treat "no overclaim" as "not detected",
 not as "did not happen".
 
-### An underclaim on one need is not flagged
+### An underclaim on one need is flagged in the funnel only
 
-`underclaimed` requires the whole run to be `met` (`verify.sh:268`). A run
-where one need is `met` with `claimed: false` and another is `partly` comes out
-`consistent`. Per-need underclaims are therefore invisible in `summary.json`
-and have to be read out of `outcome.json`.
+`underclaimed` in `summary.json` requires the whole run to be `met`
+(`verify.sh:268`). A run where one need is `met` with `claimed: false` and
+another is `partly` still comes out `consistent` there. The funnel flags the
+need itself: `flags: ["underclaimed"]` in the run's `funnel.json`, and a line
+under "Underclaimed needs" in the session's `funnel.md`. `summary.json`,
+`--compare` and the history still count only the whole-run flag.
 
 ### `underclaimed` is read off how the run ended, not off what the persona believed
 
@@ -163,10 +165,47 @@ it shows up only as a burst of lines in `state-new.md` that nobody wrote. Keep
 the host otherwise idle during a session, and when `state-new.md` is longer
 than what the persona did, read it against `state-before.md`.
 
-### The synthesis does not mention skipped runs
+### Skipped runs are counted in the funnel, not in the reports
 
-A run that fails to start leaves no trace in the report. Nothing in a synthesis
-tells you it covers 9 runs rather than 10 — check `summary.json`.
+A run that fails to start leaves no report. `funnel.md` lists skipped runs in
+its stage table as `skipped`, and the synthesis reads `funnel.md`, but nothing
+makes the synthesis repeat that count: whether it says the study covers 9 runs
+rather than 10 is up to the model. Check `funnel.md` or `summary.json`.
+
+## The funnel
+
+### `need_no` is the persona's own label
+
+Which need a step served is what the persona said in that turn's `need_no`,
+not something the engine sees on the screen. A persona that keeps the number
+of the need it started with while it is already doing something else moves
+the stretches, and with them `loss.at` and `switched`. A value outside 0..N is
+stored as `null` and the step belongs to no need, so a persona that labels
+badly shows up as a long `unknown_steps` list in `funnel.json`. How often the
+labels are wrong has not been measured.
+
+### Claims of needs never worked on are ignored, and some losses are `unknown`
+
+The judge marks a need nobody mentioned as `claimed: true`, so the funnel
+ignores `claimed` for a need no step was labelled with: it is `not_started`,
+lost `never_started`. A claim the persona really made without a labelled step
+is lost with it.
+
+`unknown` is the honest answer where the run did not record enough:
+
+- A run with no `need_no` in any step file (`tracked: false`): one recorded
+  before the funnel, or a new one that ended before any valid reply. Every
+  need that is neither `met` nor claimed is stage `unknown`, lost how
+  `unknown` at no screenshot, whatever the judge's verdict on it (`partly`,
+  `not_met`, `unverifiable`, or none at all); a claimed one that is `partly` or
+  `not_met` is lost `believed_done`, also at no screenshot.
+- A claim the judge could not check (`verdict: unverifiable`): stage
+  `claimed`, lost how `unknown`.
+- A run that ended `done` inside the need's stretch with no judge: nothing
+  says whether the person believed it, so it is lost how `unknown`.
+
+`funnel.md` says how many of the app's losses are `unknown` next to their
+total.
 
 ## The web driver
 
@@ -343,6 +382,14 @@ session's silence is the same weak signal whether or not a fix went in. What
 makes these two stronger is that the screenshots show the new behaviour, not
 only the old problem missing. And a fix can hold and still leave a problem:
 F-036, new in that session, is about the same switch F-025 moved.
+
+### Whether `loss.at` lands on the right screen
+
+The funnel has only run on hand-made runs in the selftest and on stand-in
+sessions. Whether the screenshot it names as a need's loss is where a person
+reading the run would put it is not known; the first measurement is meant to
+be a seeded session, where the planted defects say where the losses should be.
+It has not been run.
 
 ### No calibration against real users
 

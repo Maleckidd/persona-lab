@@ -21,9 +21,11 @@ A session step by step. The outcome check has its own page
    state is read → video starts → the loop → video stops → the app's state is
    read again, under the same profile → the device's own profile is put back →
    the persona writes its report → the engine checks its evidence, the outcome
-   and the rig (below). The device's own font scale and theme are kept in
-   `runs/.device-profile-<serial>` while a persona's are on; a session that was
-   killed leaves the file behind, and the next one restores from it first.
+   and the rig (below), and counts the run's funnel (below). The device's own
+   font scale and theme are kept in `runs/.device-profile-<serial>` while a
+   persona's are on; a session that was killed leaves the file behind, and the
+   next one restores from it first.
+   After the last run the engine writes the session's `funnel.md`.
 5. **Synthesis** — one model call that *does* have the repository (read-only:
    Read/Grep/Glob) groups, dedupes and prioritises findings by how many
    personas hit them, maps them to screens and components, judges the store
@@ -122,6 +124,87 @@ this it "discovers" what a real one never would. The patience cap works the
 same way. Only `long_press` and `swipe` can be ruled out.
 
 
+## The funnel
+
+For each need of each run, how far it got and the screenshot where it was
+lost. The engine counts it from the run's own files, with no model call
+(`engine/lib/funnel.sh`).
+
+**The raw material.** The persona's needs are numbered in its system prompt,
+and every reply labels the step with `need_no`: the number of the need it is
+working on, or 0 when it is only looking around. The engine checks the value
+and stores it in `steps/shot-NNN.json`; anything that is not 0..N (a quoted
+number counts) is stored as `null`, an unknown step. A wrong label costs no
+turn and is not asked again. Every screenshot also gets
+`steps/shot-NNN.hints.txt`: the texts the persona was given with it (the
+browser's notes, then the visible texts), exactly as given, without the
+heading. An empty file means the persona got no texts on that screen.
+
+**Per run: `funnel.json`.** Written at the end of every run that was not
+skipped. Per need:
+
+- `segments`: the stretches of consecutive steps with that `need_no`, first
+  and last screenshot. More than one means the persona came back to it. An
+  unknown step does not end a stretch; a step with `need_no` 0 does.
+- `steps`, `failed_actions` (steps with `performed_ok: false`), `surprises`
+  (steps with a `surprise`).
+- `stage`, the furthest one reached: `confirmed` when the judge's verdict is
+  `met`; else `not_started` when no step had the need's number; else `claimed`
+  when the judge says the person believed it done; else `started`. The judge
+  calls a need nobody mentioned `claimed`, so a claim only counts for a need
+  that was worked on. `verdict` and `claimed` are kept next to the stage.
+- `loss`, for every stage below `confirmed`: `at`, the last screenshot of the
+  need's last stretch, and `how` — `never_started`; `switched` (the persona
+  moved to another need and did not come back); `gave_up`, `limit` or `error`
+  (the run ended that way inside the need's last stretch; `done` there, with
+  the judge saying the person did not believe it, is `gave_up`);
+  `believed_done` (claimed, and the verdict is `partly` or `not_met`); or
+  `unknown`. The run ended inside a need's stretch when its last step with a
+  need number (1 or more) was for that need: steps labelled 0 at the very end,
+  such as a final reply that only says goodbye, do not move it.
+- `rig: true` with a `rig_reason` when the loss fell on a rig incident: `at`
+  is among a stall's or a slow typing's `suspect_steps`, the run started right
+  after a stall (`after_stall`), or a technical `error` ended the run. In such
+  a run every loss is `rig?`, not only the need the error broke into, and none
+  of them counts as a loss of the app.
+- `flags: ["underclaimed"]` when the verdict is `met` and the person did not
+  believe it.
+
+A run with no `need_no` in any step file is `tracked: false`: a run recorded
+before the funnel, and also a new run that ended before any valid reply (every
+reply unreadable), which has no step file at all. Where its needs were worked
+on is not known, so its stretches, `steps`, `failed_actions`, `surprises`,
+`unknown_steps` and `browsing_steps` are `null`, not empty, and every `at` is
+`null`. Only the judge says anything there: a need is `confirmed` when the
+verdict is `met`, `claimed` when the judge says the person believed it done,
+and `unknown` otherwise, whatever the verdict (`partly`, `not_met`,
+`unverifiable`, or none). Without a judge (`judged: false`) a tracked run that
+ended `done` inside a need's stretch is lost how `unknown`: nothing says
+whether the person believed it.
+
+**Flow stages.** With a `funnel-stages.json` in the config
+([writing-a-config.md](writing-a-config.md#funnel-stages-optional)),
+`funnel.json` also says which screen of the app's flow each run reached and at
+which screenshot: a stage is reached at the first screenshot with a screen-text
+line its pattern matches. `flow` is `null` without stages, and `"unknown"` for
+a run that saved no screen texts.
+
+**Per session: `funnel.md`.** Next to `synthesis.md`, built by `jq` from the
+runs' `funnel.json` before the synthesis, which reads it: needs by stage
+(personas first, then runs, no percentages; skipped runs as `skipped`), the
+app's losses with a link to the `at` screenshot and to the clip, the rig
+incidents counted apart and not as losses of the app, the underclaimed needs,
+and the flow stages when there are any. A run directory without
+`summary.json` (a session cut short inside it) is named there and not
+counted. `--synthesize-only` rewrites it, so an older session gets one too.
+With `SYNTHESIS_SCOPE` the synthesis reads a snapshot that leaves out
+`*.mp4`, so in the snapshot's copy of `funnel.md` a clip link to a
+`video.mp4` does not resolve; the session's own copy is unaffected.
+
+The funnel says where a need was lost, not why, and it rests on the persona's
+own labels ([limitations.md](limitations.md#the-funnel)).
+
+
 ## Patience and cost
 
 A persona has its own patience budget (`patience.max_steps`,
@@ -153,8 +236,12 @@ runs/<session-id>/
     state-new.md                 the lines the run added: what the persona really did
     outcome.json                 per need: met / partly / not_met / unverifiable, with a quote;
                                  the result of each "expect" pattern
-    steps/                       per-turn prompts and transcripts, timing.tsv (debugging)
+    funnel.json                  per need: its stage, its stretches of steps, and where it was lost
+    steps/                       per-turn prompts and transcripts, timing.tsv (debugging);
+                                 shot-NNN.json, the persona's reply with its need_no;
+                                 shot-NNN.hints.txt, the screen texts the persona was given
   summary.json                   all runs
+  funnel.md                      needs by stage, where they were lost, rig incidents apart
   synthesis.md                   the combined report, findings tagged with their ledger ids
   findings.json                  this session's findings as the ledger took them
   seeded-score.md, .json         recall on planted defects (sessions run with --seeded)

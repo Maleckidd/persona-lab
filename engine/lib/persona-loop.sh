@@ -13,8 +13,9 @@
 # cap, the gestures a persona does not use, and the outcome — which the engine
 # checks against the app's real end state instead of taking the persona's word.
 #
-# Source after common.sh, report.sh and verify.sh; the driver (device.sh) is
-# loaded after load_config and must be in place before run_persona.
+# Source after common.sh, report.sh, verify.sh and funnel.sh; the driver
+# (device.sh) is loaded after load_config and must be in place before
+# run_persona.
 
 # persona_actions <persona-json> — the action list shown to the persona, minus
 # the gestures in its "avoids" (long_press, swipe). A person who never
@@ -112,8 +113,14 @@ run_persona() {
   fi
 
   # --- system prompt: the persona, the brief, the situation; constant per run ---
-  local sys="$out/steps/system-prompt.md"
-  T_PERSONA="$(jq -r 'del(.id, .start_state, .device, .expect, .avoids) | to_entries | map("- **\(.key)**: \(.value | if type == "string" then . else tojson end)") | join("\n")' <<<"$persona")" \
+  # The needs are numbered: the persona labels every step with one of those
+  # numbers (need_no), which is what the funnel counts.
+  local sys="$out/steps/system-prompt.md" n_needs
+  n_needs="$(jq '[.needs[]?] | length' <<<"$persona")"
+  T_PERSONA="$(jq -r 'del(.id, .start_state, .device, .expect, .avoids) | to_entries | map(
+      if .key == "needs" and (.value | type) == "array" and (.value | length) > 0 then
+        "- **needs**:\n" + (.value | to_entries | map("  \(.key + 1). \(.value)") | join("\n"))
+      else "- **\(.key)**: \(.value | if type == "string" then . else tojson end)" end) | join("\n")' <<<"$persona")" \
     T_BRIEF="$(cat "$(brief_for "$lang")")" \
     T_STATE="$(state_persona_text "$state")" \
     T_DOSSIER="$(cat "${DOSSIER_FILE:-/dev/null}" 2>/dev/null)" \
@@ -153,6 +160,11 @@ run_persona() {
     hints="$(ui_hints)"
     # What the screenshot cannot show (a browser message box, a native picker).
     notes="$(screen_notes)"
+    # Exactly what the persona is given below, for the funnel's flow stages.
+    {
+      [ -z "$notes" ] || printf '%s\n' "$notes"
+      [ -z "$hints" ] || printf '%s\n' "$hints"
+    } >"$out/steps/$sid.hints.txt"
 
     prompt="TURN $step of at most $max_steps."
     if [ -n "$history" ]; then
@@ -210,7 +222,7 @@ Reply with one JSON object only."
       continue
     fi
     bad=0
-    printf '%s\n' "$json" >"$out/steps/$sid.json"
+    normalize_need_no "$n_needs" <<<"$json" >"$out/steps/$sid.json"
     action="$(jq -c .action <<<"$json")"
 
     if persona_avoids "$persona" "$(jq -r .type <<<"$action")"; then
@@ -315,6 +327,7 @@ Reply with one JSON object only."
       rejected_findings: $rejected,
       verified: $verdict[0].verified, self_report: $verdict[0].self_report,
       tainted: (($taint | length) > 0 or $outcome == "error"), taint: $taint}' >"$out/summary.json"
+  write_run_funnel "$out"
   log "■ $id (run $run_no): $outcome after $step steps, verified: $(jq -r .verified "$out/outcome.json")$(
     [ "$taint" = "[]" ] || printf ', TAINTED'
   ), \$$cost"

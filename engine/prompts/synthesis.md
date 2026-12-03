@@ -8,6 +8,7 @@ Study directory: {{RUN_DIR}}
 - <persona-id>/run-<n>/outcome.json — the outcome check: per need, whether the app's real end state shows it achieved ("needs"), and the study owner's patterns ("expect"). Present only when the study reads the end state.
 - <persona-id>/run-<n>/state-before.md, state.md — what was stored in the app before and after the run, read from its screens after a restart
 - <persona-id>/run-<n>/shots/shot-NNN.png — the screenshots; open the ones you need to confirm a finding
+- funnel.md — where each need of each run got to and where it was lost, counted by the engine from the runs' own files without a model (per run: <persona-id>/run-<n>/funnel.json). "loss.at" is the screenshot where a need was last worked on before it was lost; a loss marked "rig?" fell on a rig incident.
 Runs: {{RUN_LIST}}
 
 Do this:
@@ -26,6 +27,7 @@ Do this:
 </ledger>
 
 For every finding of THIS session decide whether it is one of them (same underlying issue, even if worded differently or seen on another persona) and tag it with that id; otherwise give it a temporary key NEW-1, NEW-2, … For every ledger entry whose status is "open", "fixed" or "regressed" and that this session did not reproduce, decide between "not_reproduced" (a persona went through the screen or flow where it occurs and it did not happen) and "not_exercised" (nobody went there). Decide from the think-aloud logs, not from the absence of complaints; when in doubt it is "not_exercised". A "fixed" entry that happens again matters most: say so at the top of the summary.
+10. FUNNEL. funnel.md says where needs were lost, not why. When a problem explains a loss listed there, cite that loss's screenshot (loss.at) among its evidence. Do not copy the funnel's tables or counts into the document; refer to funnel.md for them. A loss marked "rig?" is not evidence of an app problem, and a stage "unknown" means the run did not record it.
 {{CALIBRATION}}
 {{FOCUS}}
 
