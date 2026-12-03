@@ -520,6 +520,19 @@ frun "$FS/rig-fallback/run-1" r1 1 limit "$FNEEDS1" -
 } >"$FS/rig-fallback/run-1/steps/timing.tsv"
 check "funnel rig: with no taint in summary.json it is recomputed from the run's timing" \
   "$(fneed "$(run_funnel "$FS/rig-fallback/run-1" 2>/dev/null)" 1 ".loss | $LOSS")" '["shot-003","limit",true,"stall"]'
+# Slow typing inside a need's segment may have lost letters the judge then read:
+# that need's loss is rig?, wherever it lies. A stall there does not count.
+X="$FS/rig-typing-segment/run-1"
+frun "$X" r1 1 give_up "$FNEEDS2" '[{"kind":"slow_typing","at":"shot-005","seconds":90,"suspect_steps":["shot-005"]}]'
+fsteps "$X" 1 1 1 1 1 1 1 1 1 2 2 2 2 2 1 1 1 1 1 1 1 1 1 1
+fjudge "$X" give_up not_met:false not_met:false
+fx="$(run_funnel "$X" 2>/dev/null)"
+check "funnel rig: slow typing inside a need's segment makes its loss rig?, not another need's" \
+  "$(fneed "$fx" 1 "[.segments], (.loss | $LOSS)" | tr '\n' ' ')$(fneed "$fx" 2 "[.segments], (.loss | $LOSS)" | tr '\n' ' ')" \
+  '[[{"from":"shot-001","to":"shot-009"},{"from":"shot-015","to":"shot-024"}]] ["shot-024","gave_up",true,"slow_typing"] [[{"from":"shot-010","to":"shot-014"}]] ["shot-014","switched",false,null] '
+frun "$X" r1 1 give_up "$FNEEDS2" '[{"kind":"stall","at":"shot-005","seconds":400,"suspect_steps":["shot-005","shot-006"]}]'
+check "funnel rig: a stall inside a need's segment counts only at the loss" \
+  "$(fneed "$(run_funnel "$X" 2>/dev/null)" 1 ".loss | $LOSS")" '["shot-024","gave_up",false,null]'
 
 # 5. A need_no that is missing or wrong is an unknown step: listed, part of no
 #    need, and it does not split a segment. run_funnel validates the raw value
@@ -776,6 +789,40 @@ write_funnel "$X" 2>/dev/null
 check "funnel.md: a run cut short (no summary.json) is named, not counted" \
   "$(grep -cxF 'Not counted (no summary.json, the run did not finish): `q1/run-2`.' "$X/funnel.md" 2>/dev/null) $(grep -F '| `confirmed` |' "$X/funnel.md" 2>/dev/null | cut -d'|' -f3-5 | tr -d ' ') $([ -e "$X/q1/run-2/funnel.json" ] && echo yes || echo no)" \
   "1 1|1|1 no"
+
+# A run that ran out of turns (or broke off) declared nothing, and the judge
+# then calls every need claimed by default. That is not the person's belief:
+# the funnel takes claimed as null there, so no need of it is claimed or lost
+# believed_done.
+X="$F/20260105-000000"
+frun "$X/p1/run-1" p1 1 limit "$FNEEDS3"
+fsteps "$X/p1/run-1" 1 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2 2 2
+fjudge "$X/p1/run-1" limit not_met:true not_met:true unverifiable:true
+fx="$(run_funnel "$X/p1/run-1" 2>/dev/null)"
+check "funnel limit: the judge's default claims are ignored: started and switched, started and limit, never started" \
+  "$(for k in 1 2 3; do fneed "$fx" "$k" "[.stage, .verdict, .claimed, .flags], (.loss | $LOSS)"; done | tr '\n' ' ')" \
+  '["started","not_met",null,[]] ["shot-012","switched",false,null] ["started","not_met",null,[]] ["shot-018","limit",false,null] ["not_started","unverifiable",null,[]] [null,"never_started",false,null] '
+write_funnel "$X" 2>/dev/null
+check "funnel limit: funnel.md has no believed_done loss for it" \
+  "$(fsec "$X/funnel.md" Losses | grep -c 'believed_done') $(fsec "$X/funnel.md" Losses | grep -cE '^\| `(switched|limit|never_started)` \| 1 \| 1 \| 1 \|$')" "0 3"
+X="$FS/limit-met/run-1"
+frun "$X" x1 1 limit "$FNEEDS1"
+fsteps "$X" 1 1
+fjudge "$X" limit met:false
+check "funnel limit: met is confirmed, with no claim and so no underclaimed flag" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '.needs[0] | [.stage, .claimed, .flags, .loss]' 2>/dev/null)" '["confirmed",null,[],null]'
+X="$FS/error-claims/run-1"
+frun "$X" x1 1 error "$FNEEDS2"
+fsteps "$X" 1 1
+fjudge "$X" error not_met:true partly:true
+fx="$(run_funnel "$X" 2>/dev/null)"
+X="$FS/limit-legacy/run-1"
+frun "$X" x1 1 limit "$FNEEDS2" -
+fsteps "$X" - -
+fjudge "$X" limit not_met:true met:true
+check "funnel error and limit: no need is claimed; a run before the funnel falls to unknown unless met" \
+  "$(jq -c '[.needs[] | [.stage, .claimed, .loss.how, .loss.rig_reason]]' <<<"$fx" 2>/dev/null) $(run_funnel "$X" 2>/dev/null | jq -c '[.needs[] | [.stage, .claimed, .loss.how]]' 2>/dev/null)" \
+  '[["started",null,"error","error"],["not_started",null,"never_started","error"]] [["unknown",null,"unknown"],["confirmed",null,null]]'
 
 # write_run_funnel never fails the run: a run it cannot read (here its
 # summary.json) is a warning, and no funnel.json is left behind half written.

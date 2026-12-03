@@ -152,7 +152,12 @@ skipped. Per need:
   `met`; else `not_started` when no step had the need's number; else `claimed`
   when the judge says the person believed it done; else `started`. The judge
   calls a need nobody mentioned `claimed`, so a claim only counts for a need
-  that was worked on. `verdict` and `claimed` are kept next to the stage.
+  that was worked on. `verdict` and `claimed` are kept next to the stage. In
+  a run that ended `limit` or `error` the persona declared nothing, and the
+  judge then calls every need `claimed` by default; that is not the person's
+  belief, so the funnel sets `claimed` to `null` for every need of such a run.
+  None of its needs is `claimed`, lost `believed_done` or flagged
+  `underclaimed`; the judge's `verdict` is kept.
 - `loss`, for every stage below `confirmed`: `at`, the last screenshot of the
   need's last stretch, and `how` — `never_started`; `switched` (the persona
   moved to another need and did not come back); `gave_up`, `limit` or `error`
@@ -162,11 +167,15 @@ skipped. Per need:
   `unknown`. The run ended inside a need's stretch when its last step with a
   need number (1 or more) was for that need: steps labelled 0 at the very end,
   such as a final reply that only says goodbye, do not move it.
-- `rig: true` with a `rig_reason` when the loss fell on a rig incident: `at`
-  is among a stall's or a slow typing's `suspect_steps`, the run started right
-  after a stall (`after_stall`), or a technical `error` ended the run. In such
-  a run every loss is `rig?`, not only the need the error broke into, and none
-  of them counts as a loss of the app.
+- `rig: true` with a `rig_reason` when the loss fell on a rig incident. The
+  first of these that holds gives the reason: the run started right after a
+  stall (`after_stall`); `at` is among a stall's or a slow typing's
+  `suspect_steps` (`stall`, `slow_typing`); a slow typing's suspect step lies
+  inside any of the need's stretches (`slow_typing`: letters typed for the
+  need may be lost, so the judge may have read a corrupted text; a stall
+  inside a stretch does not count, since it does not corrupt earlier work); a
+  technical error ended the run (`error`: every loss of that run, not only the
+  need the error broke into). None of them counts as a loss of the app.
 - `flags: ["underclaimed"]` when the verdict is `met` and the person did not
   believe it.
 
@@ -176,11 +185,11 @@ reply unreadable), which has no step file at all. Where its needs were worked
 on is not known, so its stretches, `steps`, `failed_actions`, `surprises`,
 `unknown_steps` and `browsing_steps` are `null`, not empty, and every `at` is
 `null`. Only the judge says anything there: a need is `confirmed` when the
-verdict is `met`, `claimed` when the judge says the person believed it done,
-and `unknown` otherwise, whatever the verdict (`partly`, `not_met`,
-`unverifiable`, or none). Without a judge (`judged: false`) a tracked run that
-ended `done` inside a need's stretch is lost how `unknown`: nothing says
-whether the person believed it.
+verdict is `met`, `claimed` when the judge says the person believed it done
+(never in a `limit` or `error` run, as above), and `unknown` otherwise,
+whatever the verdict (`partly`, `not_met`, `unverifiable`, or none). Without
+a judge (`judged: false`) a tracked run that ended `done` inside a need's
+stretch is lost how `unknown`: nothing says whether the person believed it.
 
 **Flow stages.** With a `funnel-stages.json` in the config
 ([writing-a-config.md](writing-a-config.md#funnel-stages-optional)),

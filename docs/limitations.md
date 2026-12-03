@@ -184,12 +184,41 @@ stored as `null` and the step belongs to no need, so a persona that labels
 badly shows up as a long `unknown_steps` list in `funnel.json`. How often the
 labels are wrong has not been measured.
 
+### For `switched`, `loss.at` is the last screen of the need, not the next one
+
+A need lost `switched` has its `loss.at` on the last screenshot labelled with
+that need. The screen on which the persona decided to move on is the next
+screenshot: the first of the next stretch, already labelled with the new need.
+In the first real session read with the funnel, the planted defect sat on that
+next screen. Open both when you look for the cause.
+
+### Slow typing in another need's stretch is not caught
+
+A `slow_typing` incident inside any stretch of a need marks that need's loss
+`rig?` (`slow_typing`): letters typed for the need may be lost, and the judge
+may have read the corrupted text as the app's fault. Only the need whose
+stretch holds the slow turn is marked. When a persona types text for one need
+in another need's stretch (the labels say which need a step served, not which
+need the text ends up in), the corrupted text is not caught, and that loss
+still counts as the app's. A `stall` only counts at the loss itself.
+
 ### Claims of needs never worked on are ignored, and some losses are `unknown`
 
 The judge marks a need nobody mentioned as `claimed: true`, so the funnel
 ignores `claimed` for a need no step was labelled with: it is `not_started`,
 lost `never_started`. A claim the persona really made without a labelled step
 is lost with it.
+
+The judge also says `claimed: true` for every need of a run that ended
+`limit` or `error`: the persona declared nothing there, and the judge's rule
+for a need the person said nothing about is to call it claimed. In a real
+session that made a persona who said "I'm giving up on this one" and then ran
+out of turns on the next need look as if she believed both done. The funnel
+therefore sets `claimed` to `null` for every need of such a run: none is
+`claimed` or lost `believed_done`, a need worked on is lost `switched` or
+`limit` (or `error`), and a `met` one is `confirmed` without the
+`underclaimed` flag. A real belief the persona voiced in the think-aloud
+before the turns ran out is lost with it.
 
 `unknown` is the honest answer where the run did not record enough:
 

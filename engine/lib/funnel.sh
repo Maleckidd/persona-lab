@@ -147,7 +147,12 @@ run_funnel() {
      needs: [range(1; $n + 1) as $i |
        (($judge[$i - 1] | objects) // {}) as $j |
        ($j.verdict // null) as $verdict |
-       (if $j | has("claimed") then $j.claimed else null end) as $claimed |
+       # Whether the person believed the need done. A run that ran out of
+       # turns or broke off declared nothing, and the judge then calls every
+       # need claimed by default: that is not a belief, so it is null there.
+       (if $S.outcome == "limit" or $S.outcome == "error" then null
+        elif $j | has("claimed") then $j.claimed
+        else null end) as $claimed |
        [$st[] | select(.need_no == $i)] as $mine |
        if_tracked([$segs[] | select(.no == $i) | {from, to}]) as $segments |
        # The furthest stage. The judge calls a need nobody mentioned claimed,
@@ -166,12 +171,17 @@ run_funnel() {
         elif $S.outcome == "limit" or $S.outcome == "error" then $S.outcome
         else "unknown" end) as $how |
        # A loss on a rig incident is marked rig?, apart from the losses of the
-       # app: after a stall the run started in, on a screenshot a stall or slow
-       # typing made suspect, or in a run a technical error ended (every need
-       # of it, not only the one the error broke into).
+       # app. In this order: the run started right after a stall; the loss is
+       # on a screenshot a stall or slow typing made suspect; slow typing
+       # anywhere inside a segment of the need (letters typed for the need may
+       # be lost, so the judge may have read a corrupted text; a stall does
+       # not corrupt earlier work, so it counts only at the loss); a technical
+       # error ended the run (every need of it, not only the one it broke into).
        (if any($taint[]; .kind == "after_stall") then "after_stall"
         elif $at != null and any($taint[]; any(.suspect_steps[]?; . == $at)) then
           first($taint[] | select(any(.suspect_steps[]?; . == $at)) | .kind)
+        elif any($taint[] | select(.kind == "slow_typing"); any(.suspect_steps[]?; . as $x |
+          any($segments[]?; .from <= $x and $x <= .to))) then "slow_typing"
         elif $S.outcome == "error" then "error"
         else null end) as $rig |
        {no: $i, need: ($needs[$i - 1] // "" | if type == "string" then . else tojson end),
