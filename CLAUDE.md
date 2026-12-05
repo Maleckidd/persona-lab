@@ -99,6 +99,7 @@ macOS `/bin/bash` 3.2.
 | [docs/usage.md](docs/usage.md) | use cases with commands; every option, setting, hook and config file |
 | [docs/how-it-works.md](docs/how-it-works.md) | the session step by step, the turn loop, rig checks, funnel, expert pass, output tree, requirements |
 | [docs/writing-a-config.md](docs/writing-a-config.md) | setting up an app: typing, funnel stages, screen names, prompt overrides |
+| [docs/app-state.md](docs/app-state.md) | preparing the app's state by script (data, a signed-in account, the clipboard) so no model clicks through setup |
 | [docs/limitations.md](docs/limitations.md) | what the engine does badly and what has not been measured |
 | [docs/calibration.md](docs/calibration.md) | recall on seeded defects |
 | [docs/ledger.md](docs/ledger.md) | the findings ledger and comparing sessions |

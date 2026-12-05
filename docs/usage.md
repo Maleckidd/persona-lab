@@ -26,6 +26,9 @@ For a session that runs longer than a few minutes, start it as
    give it. The personas are generated from it and know nothing else.
 3. Fill `config.sh`: `APP_ID`, `PLATFORM`, the device or `APP_URL`, `STATES`
    with a `reset_app` hook that puts the app in each one, `APP_LANGUAGES`.
+   The state is set up by scripts, never by a model clicking through the app:
+   [app-state.md](app-state.md) shows how, with an account, data, a sign-in
+   or a clipboard, and how to check it for a few cents.
 4. Add `capture_state` if you can. Without it the engine takes a persona's
    "done" on trust ([outcome-check.md](outcome-check.md)).
 5. Run the engine's own tests once: `bash "$PERSONA_LAB_ENGINE/selftest.sh"`
@@ -93,7 +96,9 @@ bash "$E" persona-lab/config-import --personas-file persona-lab/config-import/pe
 ```
 
 In that config, `SYNTHESIS_FOCUS` tells the synthesis what to look at, and
-`EXPERT_FOCUS` tells the expert.
+`EXPERT_FOCUS` tells the expert. Each narrow starting point (a link on the
+clipboard, a full library, a share from the browser) is a state of its own,
+prepared by `reset_app` and `state_ready` ([app-state.md](app-state.md)).
 
 ### 4. Did a fix work?
 

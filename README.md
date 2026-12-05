@@ -126,6 +126,7 @@ model.
 | [docs/how-it-works.md](docs/how-it-works.md) | the session step by step, the turn loop, isolation, the rig checks, the output tree, requirements |
 | [docs/outcome-check.md](docs/outcome-check.md) | reading the app's state instead of the persona's word |
 | [docs/writing-a-config.md](docs/writing-a-config.md) | setting this up for your own app |
+| [docs/app-state.md](docs/app-state.md) | preparing the app's state by script, so every run starts from the same data and no model clicks through setup |
 | [docs/ledger.md](docs/ledger.md) | the findings ledger across sessions, and comparing two of them |
 | [docs/calibration.md](docs/calibration.md) | recall on seeded defects (`--seeded`) |
 | [docs/focused-studies.md](docs/focused-studies.md) | studying one feature, with hand-written personas |

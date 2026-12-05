@@ -52,6 +52,10 @@ seconds, with no device and no model. Run it after any change under `engine/`.
 
 ## What the app already has on the phone
 
+[app-state.md](app-state.md) is the full guide to preparing a state: the
+order of the hooks before the first turn, seeding data or signing in on
+either platform, and checking the setup before a session.
+
 What a persona already has on the phone is set up by the config, not typed:
 `clipboard_set <file>` (full Unicode, through a one-button page in Chrome on
 the emulator; it also turns off Chrome's first-run screens) and
