@@ -1,0 +1,7 @@
+
+/* persona-lab seeded build (config/seeded.json), appended by start.sh to the
+   image's own styles.css. */
+/* J2: the product card's add button is a bare label, without its cart icon. */
+.btn-basket .icon-basket { display: none !important; }
+/* J3: no confirmation messages (snack bars) anywhere. */
+.mat-mdc-snack-bar-container, .mdc-snackbar { display: none !important; }

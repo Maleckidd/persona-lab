@@ -1,0 +1,10 @@
+{
+  "build": "Juice Shop (bkimminich/juice-shop) with planted defects: English texts in seed/en.json, styles appended in seed/styles.css",
+  "defects": [
+    {"id": "J1", "screen": "search results", "defect": "a search with no matches says \"The shop is currently empty. Please come back later.\" instead of \"No results found\"", "symptom": "after a search that finds nothing the person believes the shop has no products, or is closed, rather than that the search term did not match"},
+    {"id": "J2", "screen": "product list", "defect": "the add-to-basket button on every product card reads \"Save\", without its cart icon", "symptom": "the person hesitates over or misreads the product button: unsure it adds to the basket, takes it for a wishlist or favourite, or looks for another way to buy"},
+    {"id": "J3", "screen": "every screen (snack bars)", "defect": "confirmation messages are hidden everywhere: adding to the basket, saving an address or a card, and the like show no feedback", "symptom": "after an action the person is unsure it worked, repeats it (e.g. adds a product twice), or checks the basket or a list to find out"},
+    {"id": "J4", "screen": "login", "defect": "the link to create an account reads \"More options\" instead of \"Not yet a customer?\"", "symptom": "the person cannot find how to create an account, searches the menus for sign-up, or only finds it by trying the vague link"},
+    {"id": "J5", "screen": "add address form", "defect": "every validation message on the address form reads \"Error.\" (a missing field, a mobile number in the wrong format, an address that is too long)", "symptom": "the form will not submit and the person cannot tell which field is wrong or what the shop wants, especially the mobile number"}
+  ]
+}

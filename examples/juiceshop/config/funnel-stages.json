@@ -1,0 +1,9 @@
+[
+  {"id": "basket",   "label": "Basket",              "pattern": "\"Total Price"},
+  {"id": "account",  "label": "Login or sign-up",    "pattern": "\"Forgot your password\\?|\"User Registration"},
+  {"id": "address",  "label": "Delivery address",    "pattern": "\"Select an address|\"Add New Address"},
+  {"id": "delivery", "label": "Delivery speed",      "pattern": "\"Choose a delivery speed"},
+  {"id": "payment",  "label": "Payment",             "pattern": "\"My Payment Options"},
+  {"id": "review",   "label": "Order review",        "pattern": "\"Place your order and pay"},
+  {"id": "placed",   "label": "Order placed",        "pattern": "\"Thank you for your purchase"}
+]

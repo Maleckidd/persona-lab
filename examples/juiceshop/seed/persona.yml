@@ -1,0 +1,13 @@
+# Loaded over config/default.yml with NODE_ENV=persona: a plain shop, without
+# the training app's banners, tutorial and solved-challenge notices.
+application:
+  name: 'Juice Shop'
+  showVersionNumber: false
+  showGitHubLinks: false
+  welcomeBanner:
+    showOnFirstStart: false
+challenges:
+  showSolvedNotifications: false
+  showHints: false
+hackingInstructor:
+  isEnabled: false
