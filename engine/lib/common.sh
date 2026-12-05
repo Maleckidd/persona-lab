@@ -286,8 +286,19 @@ resolve_claude() {
 # which it does stop, here made independent of the flag. Without this, whatever
 # the person running the study has in their own Claude setup can reach the
 # model, and a session stops being comparable with the last one.
+#
+# The markers are every variable a host Claude Code session (the terminal CLI,
+# the desktop app, the Agent SDK) exports to the processes it starts: its
+# session and account ids, its messaging socket and host auth refresh, its
+# effort and display settings (CLAUDE_HOST_ENV_RE). They are dropped whatever
+# the host, so a session started from the desktop app is the same as one
+# started from a terminal. Authentication and the user's own CLI settings stay:
+# ANTHROPIC_*, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK and the like.
+CLAUDE_HOST_ENV_RE='^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_AGENT_SDK_[A-Z0-9_]*|CLAUDE_PREVIEW_[A-Z0-9_]*|CLAUDE_CODE_(ENTRYPOINT|SIMPLE|EXECPATH|USER_EMAIL|ACCOUNT_UUID|ORGANIZATION_UUID|SDK_HAS_HOST_AUTH_REFRESH|EAGER_FLUSH|REPORT_FINDINGS|STARTUP_FAILURE_RESULTS|TERMINAL_MCP_TOOLS|DISABLE_CRON|DISABLE_TERMINAL_TITLE|(SESSION|CHILD|HOST|MESSAGING|DESKTOP|EMIT|ENABLE)_[A-Z0-9_]*))$'
 claude_cli() {
-  env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+  local drop=() v
+  for v in $(compgen -e | grep -E "$CLAUDE_HOST_ENV_RE"); do drop+=(-u "$v"); done
+  env ${drop[@]+"${drop[@]}"} \
     CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
     "$CLAUDE_BIN" "$@"
 }

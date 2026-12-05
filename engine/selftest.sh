@@ -1827,13 +1827,22 @@ cat >"$T/stub-env-claude" <<'EOF2'
 cat >/dev/null
 {
   printf 'env mds=%s mem=%s cc=%s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}" "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" "${CLAUDECODE:-}"
+  printf 'host '; compgen -e | grep -E '^(CLAUDE|ANTHROPIC)' | grep -vE '^CLAUDE_CODE_DISABLE_(CLAUDE_MDS|AUTO_MEMORY)$' | sort | tr '\n' ' '; printf '\n'
   printf 'args'; printf ' [%s]' "$@"; printf '\n'
 } >>"$STUB_ENV_LOG"
 jq -cn '{type: "result", total_cost_usd: 0, result: "ok"}'
 EOF2
 chmod +x "$T/stub-env-claude"
 (
+  # Clear what the shell running the selftest inherited, then play a host
+  # session (the desktop app's markers) next to the user's own auth settings.
+  for v in $(compgen -e | grep -E '^(CLAUDE|ANTHROPIC)'); do unset "$v"; done
   export STUB_ENV_LOG="$T/env-calls" CLAUDECODE=1
+  export CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CODE_SESSION_ID=s1 CLAUDE_CODE_SESSION_ATTENDED=1 \
+    CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH=1 CLAUDE_CODE_MESSAGING_TOKEN=t CLAUDE_CODE_USER_EMAIL=a@b.c \
+    CLAUDE_CODE_SIMPLE=1 CLAUDE_EFFORT=high CLAUDE_PID=1 CLAUDE_AGENT_SDK_VERSION=1 CLAUDE_CODE_HOST_SESSION_ID=h \
+    ANTHROPIC_API_KEY=k ANTHROPIC_BASE_URL=https://gw.example CLAUDE_CODE_OAUTH_TOKEN=o CLAUDE_CODE_USE_BEDROCK=1 \
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS=1000
   CLAUDE_BIN="$T/stub-env-claude"
   APP_REPO="$T/env-app"
   mkdir -p "$APP_REPO" "$T/env-scope"
@@ -1845,6 +1854,9 @@ chmod +x "$T/stub-env-claude"
 ) >/dev/null 2>&1
 check "model calls: all four paths turn off CLAUDE.md and auto-memory and drop the session marker" \
   "$(grep -c '^env mds=1 mem=1 cc=$' "$T/env-calls" 2>/dev/null)" "4"
+check "model calls: a host session's markers are dropped, the user's auth and CLI settings stay" \
+  "$(grep '^host' "$T/env-calls" 2>/dev/null | sort -u)" \
+  "host ANTHROPIC_API_KEY ANTHROPIC_BASE_URL CLAUDE_CODE_MAX_OUTPUT_TOKENS CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_USE_BEDROCK "
 check "model calls: all four paths, the synthesis included, load no settings" \
   "$(grep -c '^args.* \[--setting-sources\] \[\] ' "$T/env-calls" 2>/dev/null)" "4"
 
