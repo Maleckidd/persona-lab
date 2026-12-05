@@ -21,6 +21,25 @@ the mutation-testing idea applied to a usability test.
   list of true problems, so a finding outside the manifest is not a false one.
 - With six defects the number is coarse. Use it to compare engine versions,
   models and persona sets against each other, on the same manifest.
+- A session with an expert pass ([how-it-works.md](how-it-works.md#the-expert-pass))
+  is scored twice. The personas first, exactly as without it: `seeded-score.json`
+  does not change. Then the expert by a call of its own
+  (`seeded-score-expert.md`), on its findings, its verdicts and its turn notes,
+  into `seeded-score-expert.json`: `reported` when a finding or a confirmed
+  hypothesis describes the defect, `noticed` when only a turn note or the note
+  of an unclear or refuted hypothesis does. `seeded-score.md` then has an
+  Expert column and one paragraph with its recall; the personas' recall line
+  stays theirs.
+- To score an expert pass on a session that already has its personas' score,
+  run `--expert-only <session-dir> --seeded <manifest>`: the walk, then only
+  the expert's call.
+  Without `--seeded`, `--expert-only` on a session that already has a score
+  removes the earlier expert score with the earlier pass and re-renders
+  `seeded-score.md` without the Expert column.
+- Measured twice, on seeded KeepTaste sessions: personas 2/3 and 3/4,
+  expert 3/5 (4/5 with noticed, 80 turns) and 3/3 (40 turns), every verdict
+  checked by hand
+  ([limitations.md](limitations.md#the-expert-pass-has-run-twice)).
 
 For KeepTaste this is `examples/keeptaste/config-seeded/`.
 

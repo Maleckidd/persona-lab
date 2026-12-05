@@ -124,6 +124,16 @@ SYNTHESIS_FOCUS=""           # extra instruction for a study aimed at one featur
 STALL_SECONDS=180            # a turn slower than this is a rig incident (host asleep, hung call)
 TYPE_CALL_SECONDS=5          # typing slower than this per word or line break is one too (letters get lost)
 
+# Optional: the expert pass (docs/how-it-works.md, "The expert pass"): after
+# the synthesis, a UX expert walks the app and checks one hypothesis per loss
+# and friction screen of the funnel. Also --expert, or --expert-only <session>.
+# EXPERT=0                     # 1: in every session
+# EXPERT_STATE=fresh           # one of STATES (default: the first); pick one with data in it
+# EXPERT_LANG=en               # one of APP_LANGUAGES (default: the first)
+# EXPERT_MAX_STEPS=80          # its turns
+# MODEL_EXPERT=sonnet          # default: MODEL_PERSONA
+# EXPERT_FOCUS=""              # extra instruction for the expert
+
 # Optional: the app's flow stages for the funnel (docs/writing-a-config.md),
 # in funnel-stages.json next to this file: an ordered list of
 #   [{"id": "list", "label": "Notes list", "pattern": "My notes"}, …]

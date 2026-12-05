@@ -13,6 +13,10 @@
 # cap, the gestures a persona does not use, and the outcome — which the engine
 # checks against the app's real end state instead of taking the persona's word.
 #
+# The turns themselves are persona_turns, which the expert's walk
+# (lib/expert.sh) runs too: one loop, so the expert sees the app the way the
+# personas did.
+#
 # Source after common.sh, report.sh, verify.sh and funnel.sh; the driver
 # (device.sh) is loaded after load_config and must be in place before
 # run_persona.
@@ -62,84 +66,19 @@ read_before() {
   app_restart
 }
 
-# run_persona <persona-json> <out-dir> <run-number>
-run_persona() {
-  local persona="$1" out="$2" run_no="$3"
-  local id name lang state font dark max_steps
-  id="$(jq -r .id <<<"$persona")"
-  name="$(jq -r .name <<<"$persona")"
-  lang="$(jq -r .language <<<"$persona")"
-  state="$(jq -r .start_state <<<"$persona")"
-  font="$(jq -r '.device.font_scale // 1.0' <<<"$persona")"
-  dark="$(jq -r '.device.dark_mode // false' <<<"$persona")"
-  # The persona's own patience budget is the hard cap (never above MAX_STEPS):
-  # left to the model, a persona with patience 18 kept going to step 29.
-  max_steps="$(jq -r --argjson cap "$MAX_STEPS" '[(.patience.max_steps // $cap), $cap] | min' <<<"$persona")"
-
-  local t_run_start
-  t_run_start="$(date +%s)"
-  mkdir -p "$out/shots" "$out/steps"
-  printf '%s\n' "$persona" | jq . >"$out/persona.json"
-  log "▶ $id (run $run_no): $name — state=$state lang=$lang font=$font dark=$dark"
-
-  # --- environment ---
-  # Reset first, at the device's own font and theme: a config's reset hook may
-  # drive the UI by coordinates, which a larger font_scale moves (and it may
-  # force a theme of its own). The persona's profile goes on afterwards, with a
-  # cold restart so the app comes up in it.
-  # With a capture_state hook the app is read next, already under the persona's
-  # profile, because the read after the run happens under it too: a read
-  # depends on the layout (ui_collect drops a line it saw on an earlier
-  # screen), so two reads at different font scales differ by lines nobody
-  # wrote. The read leaves the app wherever it navigated, so another cold
-  # restart follows.
-  # An optional state_ready hook runs last, on the final app process: anything
-  # a cold restart would wipe (a share intent) or that goes stale (the clipboard).
-  # A failed reset loses this run, not the session: the rest still runs and
-  # the skipped one is visible in summary.json.
-  # The device's own profile comes back after the run, or from run.sh's EXIT
-  # trap if the session ends inside it.
-  if ! (reset_app "$state" "$lang") || ! app_wait_ready 90 ||
-    ! device_profile_apply "$font" "$dark" || ! app_restart ||
-    ! read_before "$persona" "$state" "$lang" "$out" ||
-    { declare -F state_ready >/dev/null && ! (state_ready "$state" "$lang"); }; then
-    log "WARNING: could not put the app into state '$state' ($lang) — skipping $id run $run_no"
-    device_profile_restore
-    jq -n --arg id "$id" --arg name "$name" --argjson run "$run_no" --arg state "$state" --arg lang "$lang" \
-      '{id: $id, name: $name, run: $run, start_state: $state, language: $lang, steps: 0,
-        outcome: "skipped", outcome_reason: "reset failed", cost_usd: 0, seconds: 0, rejected_findings: 0,
-        verified: "none", self_report: "unknown", tainted: false, taint: []}' >"$out/summary.json"
-    return 1
-  fi
-
-  # --- system prompt: the persona, the brief, the situation; constant per run ---
-  # The needs are numbered: the persona labels every step with one of those
-  # numbers (need_no), which is what the funnel counts.
-  local sys="$out/steps/system-prompt.md" n_needs
-  n_needs="$(jq '[.needs[]?] | length' <<<"$persona")"
-  T_PERSONA="$(jq -r 'del(.id, .start_state, .device, .expect, .avoids) | to_entries | map(
-      if .key == "needs" and (.value | type) == "array" and (.value | length) > 0 then
-        "- **needs**:\n" + (.value | to_entries | map("  \(.key + 1). \(.value)") | join("\n"))
-      else "- **\(.key)**: \(.value | if type == "string" then . else tojson end)" end) | join("\n")' <<<"$persona")" \
-    T_BRIEF="$(cat "$(brief_for "$lang")")" \
-    T_STATE="$(state_persona_text "$state")" \
-    T_DOSSIER="$(cat "${DOSSIER_FILE:-/dev/null}" 2>/dev/null)" \
-    T_ACTIONS="$(persona_actions "$persona")" \
-    T_LANG="$lang" T_MAX_STEPS="$max_steps" T_SHOT_W="$SHOT_WIDTH" T_SHOT_H="$SHOT_HEIGHT" \
-    render_template "$(prompt_file persona.md)" >"$sys"
-
-  video_start "$out/video.webm"
-  local started_at step=0 history="" feedback="" outcome="limit" outcome_reason="" cost=0 bad=0
-  started_at="$(date +%s)"
-  : >"$out/actions.log"
-  # The setup is timed too: a host that slept through the reset wakes up with
-  # the network down, and the persona's first turns would pay for it.
-  # So is a stall the previous run left behind, when this one began right after it.
-  {
-    carried_stall "${LAST_STALL:-}" "$t_run_start"
-    printf 'reset\t%s\t0\t%s\t%s\n' "$t_run_start" "$((started_at - t_run_start))" "$RESET_ALLOW_SECONDS"
-  } >"$out/steps/timing.tsv"
-
+# persona_turns — the turns of one walk: screenshot → model decides → engine
+# acts → repeat, until the model is done, gives up, or hits max_steps. Shared
+# by a persona's run and the expert's walk (lib/expert.sh), so both see the
+# app the same way.
+#
+# It runs in its caller's scope (bash's dynamic scoping), so the caller
+# declares its state as locals first. It reads persona, out, sys, max_steps,
+# n_needs, turn_model (the model of every turn) and turn_note (the name of a
+# function whose output goes into each turn's prompt after the feedback, or
+# empty: a persona's prompt then stays byte for byte what it was). It sets
+# step, history, feedback, outcome, outcome_reason, cost and bad.
+persona_turns() {
+  local tnote
   while [ "$step" -lt "$max_steps" ]; do
     step=$((step + 1))
     local sid shot hints notes prompt reply json action did rc c t_start t_reply think allow calls act chars typed
@@ -176,6 +115,12 @@ $history"
     [ -n "$feedback" ] && prompt="$prompt
 
 $feedback"
+    if [ -n "$turn_note" ]; then
+      tnote="$("$turn_note")"
+      [ -z "$tnote" ] || prompt="$prompt
+
+$tnote"
+    fi
     prompt="$prompt
 
 Below is $T_SCREEN now ($sid, ${SHOT_WIDTH}x${SHOT_HEIGHT} px)."
@@ -193,7 +138,7 @@ $hints"
 Reply with one JSON object only."
 
     user_message "$prompt" "$shot" |
-      isolated_claude "$MODEL_PERSONA" "$sys" "$out/steps/$sid.jsonl" >"$out/steps/$sid.reply.txt"
+      isolated_claude "$turn_model" "$sys" "$out/steps/$sid.jsonl" >"$out/steps/$sid.reply.txt"
     c="$(result_cost "$out/steps/$sid.jsonl")"
     cost="$(add_cost "$cost" "$c")"
     reply="$(cat "$out/steps/$sid.reply.txt")"
@@ -275,6 +220,89 @@ Reply with one JSON object only."
       feedback="Your previous action was performed: $did."
     fi
   done
+}
+
+# run_persona <persona-json> <out-dir> <run-number>
+run_persona() {
+  local persona="$1" out="$2" run_no="$3"
+  local id name lang state font dark max_steps
+  id="$(jq -r .id <<<"$persona")"
+  name="$(jq -r .name <<<"$persona")"
+  lang="$(jq -r .language <<<"$persona")"
+  state="$(jq -r .start_state <<<"$persona")"
+  font="$(jq -r '.device.font_scale // 1.0' <<<"$persona")"
+  dark="$(jq -r '.device.dark_mode // false' <<<"$persona")"
+  # The persona's own patience budget is the hard cap (never above MAX_STEPS):
+  # left to the model, a persona with patience 18 kept going to step 29.
+  max_steps="$(jq -r --argjson cap "$MAX_STEPS" '[(.patience.max_steps // $cap), $cap] | min' <<<"$persona")"
+
+  local t_run_start
+  t_run_start="$(date +%s)"
+  mkdir -p "$out/shots" "$out/steps"
+  printf '%s\n' "$persona" | jq . >"$out/persona.json"
+  log "▶ $id (run $run_no): $name — state=$state lang=$lang font=$font dark=$dark"
+
+  # --- environment ---
+  # Reset first, at the device's own font and theme: a config's reset hook may
+  # drive the UI by coordinates, which a larger font_scale moves (and it may
+  # force a theme of its own). The persona's profile goes on afterwards, with a
+  # cold restart so the app comes up in it.
+  # With a capture_state hook the app is read next, already under the persona's
+  # profile, because the read after the run happens under it too: a read
+  # depends on the layout (ui_collect drops a line it saw on an earlier
+  # screen), so two reads at different font scales differ by lines nobody
+  # wrote. The read leaves the app wherever it navigated, so another cold
+  # restart follows.
+  # An optional state_ready hook runs last, on the final app process: anything
+  # a cold restart would wipe (a share intent) or that goes stale (the clipboard).
+  # A failed reset loses this run, not the session: the rest still runs and
+  # the skipped one is visible in summary.json.
+  # The device's own profile comes back after the run, or from run.sh's EXIT
+  # trap if the session ends inside it.
+  if ! (reset_app "$state" "$lang") || ! app_wait_ready 90 ||
+    ! device_profile_apply "$font" "$dark" || ! app_restart ||
+    ! read_before "$persona" "$state" "$lang" "$out" ||
+    { declare -F state_ready >/dev/null && ! (state_ready "$state" "$lang"); }; then
+    log "WARNING: could not put the app into state '$state' ($lang) — skipping $id run $run_no"
+    device_profile_restore
+    jq -n --arg id "$id" --arg name "$name" --argjson run "$run_no" --arg state "$state" --arg lang "$lang" \
+      '{id: $id, name: $name, run: $run, start_state: $state, language: $lang, steps: 0,
+        outcome: "skipped", outcome_reason: "reset failed", cost_usd: 0, seconds: 0, rejected_findings: 0,
+        verified: "none", self_report: "unknown", tainted: false, taint: []}' >"$out/summary.json"
+    return 1
+  fi
+
+  # --- system prompt: the persona, the brief, the situation; constant per run ---
+  # The needs are numbered: the persona labels every step with one of those
+  # numbers (need_no), which is what the funnel counts.
+  local sys="$out/steps/system-prompt.md" n_needs
+  n_needs="$(jq '[.needs[]?] | length' <<<"$persona")"
+  T_PERSONA="$(jq -r 'del(.id, .start_state, .device, .expect, .avoids) | to_entries | map(
+      if .key == "needs" and (.value | type) == "array" and (.value | length) > 0 then
+        "- **needs**:\n" + (.value | to_entries | map("  \(.key + 1). \(.value)") | join("\n"))
+      else "- **\(.key)**: \(.value | if type == "string" then . else tojson end)" end) | join("\n")' <<<"$persona")" \
+    T_BRIEF="$(cat "$(brief_for "$lang")")" \
+    T_STATE="$(state_persona_text "$state")" \
+    T_DOSSIER="$(cat "${DOSSIER_FILE:-/dev/null}" 2>/dev/null)" \
+    T_ACTIONS="$(persona_actions "$persona")" \
+    T_LANG="$lang" T_MAX_STEPS="$max_steps" T_SHOT_W="$SHOT_WIDTH" T_SHOT_H="$SHOT_HEIGHT" \
+    render_template "$(prompt_file persona.md)" >"$sys"
+
+  video_start "$out/video.webm"
+  local started_at step=0 history="" feedback="" outcome="limit" outcome_reason="" cost=0 bad=0
+  started_at="$(date +%s)"
+  : >"$out/actions.log"
+  # The setup is timed too: a host that slept through the reset wakes up with
+  # the network down, and the persona's first turns would pay for it.
+  # So is a stall the previous run left behind, when this one began right after it.
+  {
+    carried_stall "${LAST_STALL:-}" "$t_run_start"
+    printf 'reset\t%s\t0\t%s\t%s\n' "$t_run_start" "$((started_at - t_run_start))" "$RESET_ALLOW_SECONDS"
+  } >"$out/steps/timing.tsv"
+
+  # The turns, on the persona's model, with nothing added to their prompts.
+  local turn_model="$MODEL_PERSONA" turn_note=""
+  persona_turns
 
   sleep 1
   video_stop

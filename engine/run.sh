@@ -17,7 +17,12 @@
 #                    funnel.md and the repo, or only SYNTHESIS_SCOPE when the
 #                    config sets one. Its findings go into the ledger
 #                    (history/findings.json).
-#   7. calibration   only with --seeded: recall on defects planted in this build
+#   7. expert pass   only with --expert or EXPERT=1: a UX expert walks the same
+#                    app, checks one cause hypothesis per loss and friction
+#                    screen of the funnel, then the key flows; expert.md and
+#                    expert.json, apart from every persona metric (lib/expert.sh)
+#   8. calibration   only with --seeded: recall on defects planted in this build,
+#                    the expert pass in a column of its own
 #
 # Options:
 #   --count N              personas to generate (default PERSONA_COUNT)
@@ -33,7 +38,11 @@
 #   --seeded FILE          this build has planted defects, listed in FILE: score how
 #                          many the personas caught, and keep the session out of
 #                          the ledger (see lib/calibration.sh)
-#   --score-only DIR       only re-run step 7 on an existing session (with --seeded)
+#   --score-only DIR       only re-run step 8 on an existing session (with --seeded)
+#   --expert               run step 7 after the synthesis (same as EXPERT=1)
+#   --expert-only DIR      only run step 7 on an existing session, on the installed
+#                          build, from its funnel.json files; with --seeded it is
+#                          scored too (the personas only when they never were)
 #
 # Without a session:
 #   --finding ID STATUS [NOTE]   set a ledger finding to open | fixed | wontfix | artifact
@@ -62,6 +71,8 @@ source "$DIR/lib/ledger.sh"
 source "$DIR/lib/calibration.sh"
 # shellcheck source=lib/compare.sh
 source "$DIR/lib/compare.sh"
+# shellcheck source=lib/expert.sh
+source "$DIR/lib/expert.sh"
 
 [ $# -ge 1 ] || die "usage: $0 <config-dir> [options] — see the header of this file"
 load_config "$1"
@@ -80,6 +91,8 @@ SKIP_SYNTHESIS=0
 SYNTH_ONLY=""
 SCORE_ONLY=""
 SEEDED=""
+EXPERT_FLAG=0
+EXPERT_ONLY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --count) COUNT="$2"; shift 2 ;;
@@ -99,6 +112,8 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --score-only) SCORE_ONLY="$2"; shift 2 ;;
+    --expert) EXPERT=1; EXPERT_FLAG=1; shift ;;
+    --expert-only) EXPERT_ONLY="$2"; shift 2 ;;
     --finding)
       [ $# -ge 3 ] || die "usage: --finding <id> <open|fixed|wontfix|artifact> [note]"
       ledger_set "$2" "$3" "${4:-}"
@@ -112,6 +127,16 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument: $1" ;;
   esac
 done
+# The expert walks the app, so it needs the device: a re-run of the synthesis
+# or of the score has none. EXPERT=1 in config.sh does not stop those re-runs;
+# they simply do not walk.
+if [ "$EXPERT_FLAG" = 1 ] && [ -n "$SYNTH_ONLY$SCORE_ONLY" ]; then
+  die "--expert needs a device; use --expert-only <session-dir> for an existing session"
+fi
+if [ -n "$EXPERT_ONLY" ]; then
+  [ -z "$SYNTH_ONLY$SCORE_ONLY" ] || die "--expert-only cannot be combined with --synthesize-only or --score-only"
+  EXPERT_ONLY="$(cd "$EXPERT_ONLY" 2>/dev/null && pwd)" || die "no such session directory for --expert-only"
+fi
 
 resolve_claude
 # The app's flow stages and screen names for the funnel, if the config has
@@ -181,12 +206,12 @@ Table: real-tester point | tester | caught by personas (tak/częściowo/nie) | m
   elif grep -q 'persona-lab-findings' "$(prompt_file synthesis.md)"; then
     log "WARNING: the synthesis ended without a readable findings block — the ledger is not updated"
   fi
-
-  if [ -n "$SEEDED" ]; then
-    score_seeded "$session" "$SEEDED" || true
-  fi
-  archive_session "$session"
 }
+
+# close_session <session-dir> — what comes after the synthesis and the expert
+# pass: the seeded score (the personas, then the expert's column), then the
+# history entry.
+close_session() { [ -z "$SEEDED" ] || score_seeded "$1" "$SEEDED" || true; archive_session "$1"; }
 
 # Seeded sessions are remembered next to the runs, not inside the session:
 # the synthesis reads the session directory and must not learn that this
@@ -207,6 +232,7 @@ if [ -n "$SYNTH_ONLY" ]; then
   SYNTH_ONLY="$(cd "$SYNTH_ONLY" && pwd)"
   [ -z "$SEEDED" ] || mark_seeded_session "$SYNTH_ONLY"
   synthesize "$SYNTH_ONLY"
+  close_session "$SYNTH_ONLY"
   exit 0
 fi
 
@@ -226,12 +252,45 @@ log "device $(device_name) ${DEV_W}x${DEV_H}, screenshots ${SHOT_WIDTH}x${SHOT_H
 # does it.
 device_profile_recover
 command -v ffmpeg >/dev/null || log "WARNING: ffmpeg missing — no compact video"
-if [ -n "${BUILD_CMD:-}" ]; then
+# --expert-only walks the build the session ran on, so nothing is rebuilt.
+if [ -n "${BUILD_CMD:-}" ] && [ -z "$EXPERT_ONLY" ]; then
   log "build: $BUILD_CMD"
   (cd "$APP_REPO" && eval "$BUILD_CMD") || die "build failed"
 fi
 app_install
 APP_VERSION="$(app_version)"
+
+# --- 7. on an existing session (--expert-only) -------------------------------------
+#
+# Its hypotheses come from the runs' funnel.json files as they are: they are
+# read, never rewritten. An earlier expert pass of the session is replaced.
+if [ -n "$EXPERT_ONLY" ]; then
+  old_version="$(jq -r '.version // empty' "$EXPERT_ONLY/summary.json" 2>/dev/null)"
+  if [ -n "$old_version" ] && [ "$old_version" != "$APP_VERSION" ]; then
+    log "WARNING: the session ran on $APP_NAME $old_version, the device has $APP_VERSION — its hypotheses may not fit this build"
+  fi
+  [ -z "$SEEDED" ] || mark_seeded_session "$EXPERT_ONLY"
+  if command -v caffeinate >/dev/null 2>&1; then
+    caffeinate -i -w $$ &
+  fi
+  expert_clear "$EXPERT_ONLY"
+  if [ $SKIP_ISOLATION = 0 ]; then
+    bash "$DIR/verify-isolation.sh" "$CONFIG_DIR" --out "$EXPERT_ONLY/expert/isolation" || die "isolation check failed — no expert pass"
+  fi
+  expert_pass "$EXPERT_ONLY" || die "no expert pass — see the log above"
+  if [ -n "$SEEDED" ]; then
+    # The personas' score stays as it is when there is one; else both.
+    if [ -s "$EXPERT_ONLY/seeded-score.json" ]; then
+      score_seeded_expert "$EXPERT_ONLY" "$SEEDED" || log "WARNING: the expert pass was not scored"
+      render_seeded_md "$EXPERT_ONLY"
+    else
+      score_seeded "$EXPERT_ONLY" "$SEEDED" || log "WARNING: the session was not scored"
+    fi
+  fi
+  archive_session "$EXPERT_ONLY"
+  log "done → $EXPERT_ONLY/expert.md"
+  exit 0
+fi
 
 SESSION_ID="$(date +%Y%m%d-%H%M%S)"
 SESSION="$RUNS_DIR/$SESSION_ID"
@@ -246,6 +305,7 @@ elif declare -F capture_state >/dev/null; then
 else
   log "outcome check: off — the config has no capture_state hook, so \"done\" is only what the persona believes"
 fi
+[ "$EXPERT" != 1 ] || log "expert pass: on, after the synthesis (state $EXPERT_STATE, language $EXPERT_LANG, $MODEL_EXPERT, at most $EXPERT_MAX_STEPS steps)"
 # Keep the host awake for as long as this script runs. It does not stop the
 # sleep of a closed laptop lid; a stall is detected and marked either way.
 if command -v caffeinate >/dev/null 2>&1; then
@@ -346,5 +406,21 @@ write_funnel "$SESSION"
 
 if [ $SKIP_SYNTHESIS = 0 ]; then
   synthesize "$SESSION"
+fi
+
+# --- 7. expert pass -----------------------------------------------------------------------
+
+# After the synthesis and its ledger, which never see it; before the seeded
+# score, which gives it a column of its own. A failed walk costs the session
+# nothing else.
+if [ "$EXPERT" = 1 ]; then
+  expert_clear "$SESSION"
+  expert_pass "$SESSION" || log "WARNING: this session has no expert pass — see the log above"
+fi
+
+# --- 8. calibration and the history entry -------------------------------------------------
+
+if [ $SKIP_SYNTHESIS = 0 ] || [ "$EXPERT" = 1 ]; then
+  close_session "$SESSION"
 fi
 log "done → $SESSION"

@@ -36,8 +36,13 @@ A session step by step. The outcome check has its own page
    user's own `~/.claude/CLAUDE.md`) and no auto-memory, so neither the
    developer's notes about the app nor the person's own Claude setup reach the
    verdict.
-6. **Calibration** — only with `--seeded`: how many defects planted in this
-   build the personas caught.
+6. **Expert pass (optional)** — only with `--expert` or `EXPERT=1`: a UX
+   expert walks the same app, through the same loop and the same isolation,
+   checks one cause hypothesis per loss and per friction screen of the funnel,
+   then walks the key flows against heuristics and platform conventions
+   ([below](#the-expert-pass)). After the synthesis, which never sees it.
+7. **Calibration** — only with `--seeded`: how many defects planted in this
+   build the personas caught, and the expert pass in a column of its own.
 
 
 ## The loop, and why the persona cannot see the repo
@@ -270,6 +275,61 @@ The funnel says where a need was lost, not why, and it rests on the persona's
 own labels ([limitations.md](limitations.md#the-funnel)).
 
 
+## The expert pass
+
+The funnel says where a need was lost, not why. The expert pass is one more
+walk of the app, after the synthesis, by a model told to be a UX expert rather
+than a person: it goes to each place the funnel points at and checks the cause
+on the live app.
+
+- **Hypotheses from the funnel.** The engine writes them from the runs'
+  `funnel.json` files, with no model: one per loss of the app (every lost need
+  that is not `rig?`, `never_started` and `unknown` included), ordered by
+  persona, run and need, then one per screen of the friction map, ranked like
+  `funnel.md`, with one quote per persona. Each says what happened (the need,
+  how it was lost, `loss.at` and `loss.left_at`, the persona's notes there) and
+  a cause to check. Losses and friction on a rig incident are only counted.
+  The list is in `expert/hypotheses.json`.
+- **The walk.** The expert is a persona to the loop (`persona_turns`, the same
+  code a persona's run uses): the hypotheses are its needs, and it labels each
+  turn with the number of the one it is checking (`need_no` 3 is H-3, 0 its
+  own walk). Every turn names the hypotheses no turn has been labelled with
+  yet. It starts from `EXPERT_STATE` in `EXPERT_LANG`, at the device's own font
+  and theme; its end state is not read and nothing is judged. After the
+  hypotheses it walks the key flows (those that serve the personas' needs)
+  against usability heuristics and platform conventions, and looks for what is
+  missing on each screen as much as for what is wrong.
+- **Its evidence is its own walk.** A persona's screenshot is named
+  `<persona>/run-<n> step NNN` in what the expert is told, never `shot-NNN`, so
+  the only `shot-NNN` it can cite are its own. The report, written from its
+  turn notes, gives each hypothesis `confirmed`, `refuted` or `unclear`, and
+  lists findings (missing element, feedback, label, layout, navigation,
+  convention, other). The engine checks it as it checks a persona's report: a
+  `confirmed` or `refuted` without a screenshot of the walk becomes `unclear`,
+  a hypothesis the report left out is `unclear` and not checked, and a finding
+  without one is rejected and kept apart. A verdict or finding resting only on
+  steps a rig incident made suspect is marked `rig?`.
+- **Every note kept.** `expert.md` ends with "Notes from the walk": every
+  non-empty turn note in step order, linked to its screenshot, with the
+  findings that cite that screenshot. The report can leave a problem out of
+  its findings; the reader still sees it there.
+- **Apart from the personas.** `expert.json` and `expert.md` sit in the
+  session, the walk in `expert/`, never in a `run-*` directory, so the funnel,
+  `summary.json`, `--compare` and the personas' seeded evidence never count
+  it. Its findings never enter the ledger. The synthesis snapshot
+  (`SYNTHESIS_SCOPE`) leaves its files out.
+- **On an existing session.** `--expert-only <session-dir>` installs the
+  config's build (no `BUILD_CMD`), runs the isolation check into
+  `expert/isolation` unless `--skip-isolation`, warns when the device's app
+  version is not the session's, and walks from the session's `funnel.json`
+  files as they are. With `--seeded` it scores the expert alone when the
+  session was scored before, else both.
+
+The prompts are `expert.md` (the walk) and `expert-report.md` (the report);
+the heuristics in them are generic, and a config can replace either
+([writing-a-config.md](writing-a-config.md#replacing-the-engines-prompts)).
+
+
 ## Patience and cost
 
 A persona has its own patience budget (`patience.max_steps`,
@@ -320,6 +380,16 @@ runs/<session-id>/
   synthesis.md                   the combined report, findings tagged with their ledger ids
   findings.json                  this session's findings as the ledger took them
   seeded-score.md, .json         recall on planted defects (sessions run with --seeded)
+  expert/                        the expert pass (--expert): hypotheses.json, system-prompt.md,
+                                 shots/, steps/ (as a run's), actions.log, video, walk.json,
+                                 report-prompt.md, report-N.jsonl (one per attempt),
+                                 report.raw.txt and report.json; isolation/ with --expert-only
+                                 (its own isolation check)
+  expert.md, expert.json         its hypotheses with verdicts, and its findings, checked;
+                                 expert.md also every turn note of the walk
+  seeded-score-expert.json       the expert pass's own score (with --seeded), with its scorer's
+  seeded-score-expert-system.md  system prompt and transcript
+  seeded-score-expert.jsonl
 ```
 
 The outcome check adds two reads of the app's state and two model calls (the

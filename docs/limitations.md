@@ -523,7 +523,85 @@ Read a `not_met` run that involves pasting against the persona's
 `materials`. Either the config puts on the clipboard what the materials say,
 or the materials must not claim it.
 
+## The expert pass
+
+### Its report is written from its notes, not from the screenshots
+
+The expert sees one screenshot per turn, like a persona. Its report comes
+after the walk, from the text of its turn notes, as a persona's does. A
+missing control it saw and did not write down in `surprise` is not in the
+report. The prompt asks it to write every problem and every missing element
+on each screen there, naming the screen. It does, but the report does not
+always carry a note through: in the one real run (below) the expert wrote
+down the missing add button on a collection screen, and the report built its
+findings from the other problems in the same note and left that one out.
+So `expert.md` ends with every turn note of the walk, and a problem the
+findings lost is still there for a reader; the expert's seeded score counts
+it as noticed, not reported. Nothing checks that every problem in the notes
+reached a finding. The screenshots it cites are checked to exist, not to
+show what it says.
+
+### Its hypotheses rest on the personas' labels
+
+A loss hypothesis is where the persona's own `need_no` labels put the loss,
+and a friction hypothesis is where the persona said `friction` and the engine
+guessed the screen's title ([the funnel](#the-funnel)). A wrong label sends
+the expert to the wrong screen, and a defect nobody lost a need on or felt as
+friction gets no hypothesis: only the expert's own walk can find it.
+
+### The heuristics are generic
+
+The prompt gives a generic checklist of usability heuristics and platform
+conventions, by category: labels, layout, consistency, errors, empty states,
+user control, entry points into the screen's core tasks, and system status
+after an action. No item is more specific than its neighbours, so that the
+checklist does not point the expert at one kind of defect. The expert knows
+nothing of the app beyond the store listing, the personas' needs and the
+hypotheses. What the app's own conventions are, it guesses from the screens.
+
+### A later synthesis can read `expert.md`
+
+The expert pass runs after the synthesis, and the synthesis snapshot
+(`SYNTHESIS_SCOPE`) leaves its files out. A `--synthesize-only` re-run with
+repository access, though, reads the session directory, and `expert.md` is
+in it. A re-synthesis of a session with an expert pass is then not the
+personas' alone.
+
 ## What has not been measured
+
+### The expert pass has run twice
+
+Both on 2026-12-05, with `--expert-only` on seeded KeepTaste sessions, on
+Sonnet, every verdict on the planted defects checked by hand against the
+expert's screenshots.
+
+| Session | Limit | Hypotheses | Confirmed / refuted / unclear | Findings | Expert | Personas (6 runs) |
+|---|---|---|---|---|---|---|
+| third (persona recall 2/3) | 80, used 76 | 21 (10 losses, 11 friction screens) | 16 / 3 / 2 | 29 | about $5.90 | about $2.06 |
+| first (persona recall 3/4) | 40, used 40 | 12 (12 losses; the session's funnel predates friction) | 1 / 3 / 8 | 22 | about $2.03 | about $3.49 |
+
+On the planted defects:
+
+- Third session: the expert reported 3 of the 5 it could reach. It reported
+  save with no confirmation and the vague import label, which the personas
+  had reported too. It also reported the vague validation message, which no
+  persona had reached. The missing add button on a collection screen it only
+  noticed: the turn note has it, and the report did not turn it into a
+  finding (above).
+- First session: it reported all 3 it reached: save with no confirmation,
+  the vague import label, and the missing add button. The personas had
+  missed the add button in that session, too.
+- Across both sessions it reported the add button once and noticed it once.
+  It never reached the vaguely named export action or search with no results.
+
+With 40 turns the walk ran out before the hypotheses were done. Eight of the
+twelve stayed `unclear`, and the expert said so for each one rather than
+calling it refuted. Half the turns cost about a third. The findings from its
+own walk kept coming, but the funnel's causes mostly went unchecked.
+
+Two runs on one manifest. How often its `confirmed` verdicts hold up in
+general, and how much of the recall comes from the checklist rather than the
+hypotheses, are open.
 
 ### Recall rests on one session and four defects
 

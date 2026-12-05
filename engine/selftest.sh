@@ -9,7 +9,10 @@
 # Android driver talks to adb), the prompts' platform words (the Android
 # prompts byte for byte as they were), the web driver against a stand-in
 # Node driver and curl, and whole persona runs end to end against a stand-in
-# device (Android and web) and model. When node is on PATH it also runs the
+# device (Android and web) and model; and the expert pass: its hypotheses from
+# the funnel, the check of its reply, its own seeded column, its settings and
+# prompts, and a whole expert walk against the same stand-ins, after which
+# every persona file is byte for byte what it was. When node is on PATH it also runs the
 # web driver's Node unit tests, and with engine/web/node_modules/playwright
 # installed its real-browser tests (SELFTEST_SKIP_BROWSER=1 skips those).
 #
@@ -70,6 +73,8 @@ source "$DIR/lib/calibration.sh"
 source "$DIR/lib/compare.sh"
 # shellcheck source=lib/persona-loop.sh
 source "$DIR/lib/persona-loop.sh"
+# shellcheck source=lib/expert.sh
+source "$DIR/lib/expert.sh"
 
 PASS=0
 FAIL=0
@@ -1517,6 +1522,300 @@ check "seeded: recall over the defects somebody reached; skipped and unknown ver
   "$(jq -c '[.reported, .noticed, .missed, .not_exercised, .reachable, .recall]' "$NEW/seeded-score.json")" '[1,1,2,1,4,0.25]'
 check "seeded: one table row per planted defect" "$(grep -c '^| S' "$NEW/seeded-score.md")" "5"
 
+# --- the expert pass: its hypotheses, its reply, its seeded column -----------------------------
+#
+# lib/expert.sh on hand-made sessions, with no device and no model. The expert
+# checks one cause hypothesis per app loss and per friction cluster of the
+# session's funnel; the engine writes the hypotheses, the model only labels
+# each one confirmed, refuted or unclear and cites its own screenshots. Its
+# findings stay apart from every persona metric, and the seeded score gives it
+# a column of its own.
+#
+# A. The hypotheses, from hand-written funnel.json files (the fields run_funnel
+#    writes that the expert pass reads) and step files.
+XS="$T/expert/20260301-000000"
+# xneed <no> <need> <stage> <at|-> <left_at|-> <how|-> [rig_reason] — one need of a
+# funnel.json; how '-' is a confirmed need (no loss), a rig_reason makes the loss rig?.
+xneed() {
+  jq -cn --argjson no "$1" --arg need "$2" --arg stage "$3" --arg at "$4" --arg left "$5" --arg how "$6" --arg rig "${7:-}" \
+    'def opt: if . == "-" then null else . end;
+     {no: $no, need: $need, stage: $stage, verdict: null, claimed: null, segments: [], steps: 1,
+      failed_actions: [], surprises: [], flags: [],
+      loss: (if $how == "-" then null else
+        {at: ($at | opt), left_at: ($left | opt), how: $how, rig: ($rig != ""), rig_reason: (if $rig == "" then null else $rig end)} end)}'
+}
+# xfr <sid> <screen|-> <label|-> <rig_reason|-> <quote> — one friction step of a funnel.json.
+xfr() {
+  jq -cn --arg sid "$1" --arg screen "$2" --arg label "$3" --arg rig "$4" --arg q "$5" \
+    'def opt: if . == "-" then null else . end;
+     {sid: $sid, screen: ($screen | opt), label: ($label | opt), title: ($label | opt),
+      rig: ($rig != "-"), rig_reason: ($rig | opt), quote: $q}'
+}
+# xfunnel <run-dir> <persona-id> <run> <needs-json> <friction-steps-json|null>
+xfunnel() {
+  mkdir -p "$1/steps" "$1/shots"
+  jq -n --arg id "$2" --argjson run "$3" --argjson needs "$4" --argjson fr "$5" \
+    '{funnel: 1, id: $id, run: $run, outcome: "give_up", tracked: true, judged: true, steps: 9,
+      unknown_steps: [], browsing_steps: [], needs: $needs, flow: null,
+      friction: (if $fr == null then null else {steps: $fr, unknown_steps: []} end)}' >"$1/funnel.json"
+}
+# xnote <run-dir> <sid> <see> <do> <surprise> — a step file with the persona's notes.
+xnote() {
+  mkdir -p "$1/steps"
+  jq -cn --arg see "$3" --arg do "$4" --arg s "$5" \
+    '{see: $see, expect: "x", do: $do, surprise: $s, need: "a need", need_no: 1, friction: null,
+      action: {type: "tap", x: 1, y: 1}, performed: "tapped", performed_ok: true}' >"$1/steps/$2.json"
+}
+# The session:
+#   p1/run-2   a switch (at, left_at, both with notes), a need never started, a
+#              confirmed one; friction on "editor" (one of it rig?) and "search"
+#   p1/run-10  a give-up whose step file is missing, a rig? loss; friction on
+#              "list" and "search" (run 10 sorts after run 2)
+#   p2/run-1   recorded before the funnel: an unknown loss, no friction
+#   p3/run-1   believed done (left_at has no step file); friction on "editor",
+#              three steps with no screen title, and one rig? on "rigonly"
+#   p4/run-1   no funnel.json
+#   p5/run-1   no needs; friction on "list", its first step listed last
+#   p6/run-1   no needs; one friction step on "zeta" and one on "alpha"
+X="$XS/p1/run-2"
+xfunnel "$X" p1 2 "[$(xneed 1 'Write a note' confirmed - - -),$(xneed 2 'Find the note again' started shot-004 shot-005 switched),$(xneed 3 'Share the note' not_started - - never_started)]" \
+  "[$(xfr shot-002 editor Editor - 'Where is save? I looked at shot-007 before'),$(xfr shot-003 editor Editor stall 'the screen froze'),$(xfr shot-006 search Search - 'search p1 run 2')]"
+xnote "$X" shot-004 "the note list" "tapped the search icon" "no search field appeared"
+xnote "$X" shot-005 "the settings screen" "went back" ""
+X="$XS/p1/run-10"
+xfunnel "$X" p1 10 "[$(xneed 1 'Write a note' started shot-003 - gave_up),$(xneed 2 'Find the note again' started shot-002 - limit stall)]" \
+  "[$(xfr shot-001 list List - 'q list p1'),$(xfr shot-002 search Search - 'search p1 run 10')]"
+X="$XS/p2/run-1"
+xfunnel "$X" p2 1 "[$(xneed 1 'Write a note' unknown - - unknown)]" null
+X="$XS/p3/run-1"
+xfunnel "$X" p3 1 "[$(xneed 1 'Write a note' claimed shot-002 shot-003 believed_done)]" \
+  "[$(xfr shot-001 editor Editor - 'p3 editor'),$(xfr shot-002 - - - 'p3 nowhere 1'),$(xfr shot-004 - - - 'p3 nowhere 2'),$(xfr shot-005 - - - 'p3 nowhere 3'),$(xfr shot-006 rigonly 'Rig only' slow_typing 'p3 rig only')]"
+xnote "$X" shot-002 "the editor" "tapped Done" "did it save?"
+mkdir -p "$XS/p4/run-1/steps"
+X="$XS/p5/run-1"
+xfunnel "$X" p5 1 '[]' "[$(xfr shot-004 list List - 'p5 list later'),$(xfr shot-001 list List - 'p5 list first')]"
+X="$XS/p6/run-1"
+xfunnel "$X" p6 1 '[]' "[$(xfr shot-001 zeta Zeta - 'p6 zeta'),$(xfr shot-002 alpha Alpha - 'p6 alpha')]"
+
+XH="$T/expert/hypotheses.json"
+expert_collect "$XS" 2>"$T/expert/collect.err" >"$T/expert/collect.out"
+expert_hypotheses <"$T/expert/collect.out" >"$XH" 2>/dev/null
+check "expert collect: one entry per run with a funnel.json, named by its directory" \
+  "$(jq -r .dir "$T/expert/collect.out" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" "p1/run-10 p1/run-2 p2/run-1 p3/run-1 p5/run-1 p6/run-1 "
+check "expert collect: a run with no funnel.json is skipped, and the log says which" \
+  "$(jq -r .dir "$T/expert/collect.out" 2>/dev/null | grep -c p4) $(grep -c 'p4/run-1' "$T/expert/collect.err")" "0 1"
+check "expert hypotheses: ids H-1…H-n, the losses first, then the friction clusters" \
+  "$(jq -c '[.hypotheses[] | [.id, .source]]' "$XH" 2>/dev/null)" \
+  '[["H-1","loss"],["H-2","loss"],["H-3","loss"],["H-4","loss"],["H-5","loss"],["H-6","friction"],["H-7","friction"],["H-8","friction"],["H-9","friction"],["H-10","friction"],["H-11","friction"]]'
+check "expert hypotheses: losses by persona, run number (10 after 2) and need; a confirmed need and a rig? loss give none" \
+  "$(jq -c '[.hypotheses[] | select(.source == "loss") | [.run, .need_no, .how, .at, .left_at]]' "$XH" 2>/dev/null)" \
+  '[["p1/run-2",2,"switched","shot-004","shot-005"],["p1/run-2",3,"never_started",null,null],["p1/run-10",1,"gave_up","shot-003",null],["p2/run-1",1,"unknown",null,null],["p3/run-1",1,"believed_done","shot-002","shot-003"]]'
+check "expert hypotheses: a loss carries its need, its persona and its run" \
+  "$(jq -c '.hypotheses[0] | [.need, .personas, .runs]' "$XH" 2>/dev/null)" '["Find the note again",["p1"],["p1/run-2"]]'
+check "expert hypotheses: the rig? losses and the rig? friction steps are counted apart" \
+  "$(jq -c '.excluded | [.rig_losses, .rig_friction_steps]' "$XH" 2>/dev/null)" "[1,2]"
+check "expert hypotheses: the notes at at and left_at come from the step files" \
+  "$(jq -c '.hypotheses[0].notes | [.at.see, .at.do, .at.surprise, .left_at.see, .left_at.do, .left_at.surprise]' "$XH" 2>/dev/null)" \
+  '["the note list","tapped the search icon","no search field appeared","the settings screen","went back",""]'
+check "expert hypotheses: a missing step file, or no at or left_at, is a null note" \
+  "$(jq -c '[.hypotheses[1].notes.at, .hypotheses[1].notes.left_at, .hypotheses[2].notes.at, .hypotheses[4].notes.at.see, .hypotheses[4].notes.left_at]' "$XH" 2>/dev/null)" \
+  '[null,null,null,"the editor",null]'
+check "expert hypotheses: friction grouped by screen across runs, ranked by personas, runs, steps, then label; a rig?-only screen is gone" \
+  "$(jq -c '[.hypotheses[] | select(.source == "friction") | [.screen, .steps]]' "$XH" 2>/dev/null)" \
+  '[["list",3],["editor",2],["search",2],[null,3],["alpha",1],["zeta",1]]'
+check "expert hypotheses: a friction cluster has its personas and runs, and no run, need or at of its own" \
+  "$(jq -c '.hypotheses[5] | [(.personas | sort), (.runs | sort), .run, .need_no, .need, .how, .at, .left_at]' "$XH" 2>/dev/null)" \
+  '[["p1","p5"],["p1/run-10","p5/run-1"],null,null,null,null,null,null]'
+check "expert hypotheses: one quote per persona, its first friction step there that is not rig? (runs numerically; a quoted shot-NNN may be rewritten)" \
+  "$(jq -c '[.hypotheses[5, 6, 7] | [.quotes[] | [.run, .sid, (.quote | gsub("shot-(?<n>[0-9]{3})"; "step \(.n)"))]] | sort]' "$XH" 2>/dev/null)" \
+  '[[["p1/run-10","shot-001","q list p1"],["p5/run-1","shot-001","p5 list first"]],[["p1/run-2","shot-002","Where is save? I looked at step 007 before"],["p3/run-1","shot-001","p3 editor"]],[["p1/run-2","shot-006","search p1 run 2"]]]'
+check "expert hypotheses: every hypothesis has the engine's text" \
+  "$(jq -c '[.hypotheses[] | .hypothesis | type == "string" and length > 0] | unique' "$XH" 2>/dev/null)" "[true]"
+check "expert hypotheses: no verdict yet in hypotheses.json" \
+  "$(jq -c '[.hypotheses[] | has("verdict") or has("evidence")] | unique' "$XH" 2>/dev/null)" "[false]"
+xh2="$(expert_collect "$XS" 2>/dev/null | expert_hypotheses 2>/dev/null)"
+xh3="$(awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$T/expert/collect.out" | expert_hypotheses 2>/dev/null)"
+check "expert hypotheses: the same input twice gives the same bytes, and so do the runs in another order" \
+  "$([ -s "$XH" ] && [ "$xh2" = "$(cat "$XH")" ] && echo same) $([ -s "$XH" ] && [ "$xh3" = "$(cat "$XH")" ] && echo same)" "same same"
+mkdir -p "$T/expert/empty"
+check "expert hypotheses: no runs is no hypotheses, nothing excluded" \
+  "$(expert_collect "$T/expert/empty" 2>/dev/null | expert_hypotheses 2>/dev/null | jq -c '[.hypotheses, .excluded.rig_losses, .excluded.rig_friction_steps]' 2>/dev/null)" \
+  "[[],0,0]"
+xt="$(expert_hypotheses_text "$XH" 2>/dev/null)"
+check "expert hypotheses text: every hypothesis is in it, by id" \
+  "$(grep -oE 'H-[0-9]+' <<<"$xt" | LC_ALL=C sort -u | wc -l | tr -d ' ')" "11"
+check "expert hypotheses text: a persona's screenshot is never a shot-NNN (the expert's own ids), a quoted one is rewritten" \
+  "$([ -n "$xt" ] && echo text) $(grep -cE 'shot-[0-9]{3}' <<<"$xt") $(grep -c 'step 007' <<<"$xt" | awk '{ print ($1 > 0) ? "rewritten" : "kept" }')" "text 0 rewritten"
+check "expert hypotheses text: where a persona lost a need is written <persona>/run-<n> step NNN" \
+  "$(grep -cF 'p1/run-2 step 004' <<<"$xt" | awk '{ print ($1 > 0) ? "yes" : "no" }')" "yes"
+# Only a whole-word shot-NNN is a screenshot id: a "screenshot-12" a persona
+# wrote stays as it is.
+printf '%s' '{"hypotheses":[{"id":"H-1","source":"friction","screen":"s","label":"List","personas":["p1"],"runs":["p1/run-1"],"steps":1,"quotes":[{"run":"p1/run-1","sid":"shot-002","quote":"my screenshot-12, then shot-012"}],"hypothesis":"x"}],"excluded":{}}' >"$T/expert/word.json"
+check "expert hypotheses text: a quoted screenshot-12 stays intact, a quoted shot-012 becomes step 012" \
+  "$(expert_hypotheses_text "$T/expert/word.json" 2>/dev/null | grep -c '"my screenshot-12, then step 012"')" "1"
+
+# B. The expert's reply, checked by the engine: only its own screenshots count
+#    as evidence, the engine's fields stay the engine's, and what cannot stand
+#    becomes unclear (a hypothesis) or rejected (a finding).
+XB="$T/expert/reply"
+mkdir -p "$XB"
+jq -n '{hypotheses: [range(1; 8) as $i | {id: "H-\($i)", source: (if $i <= 3 then "loss" else "friction" end),
+    run: (if $i <= 3 then "p1/run-1" else null end), runs: ["p1/run-1"], personas: ["p1"],
+    need_no: (if $i <= 3 then $i else null end), need: (if $i <= 3 then "Need \($i)" else null end),
+    how: (if $i <= 3 then "gave_up" else null end), at: (if $i <= 3 then "shot-007" else null end), left_at: null,
+    screen: (if $i <= 3 then null else "screen\($i)" end), label: null, steps: (if $i <= 3 then null else 1 end),
+    quotes: [], notes: {at: null, left_at: null}, hypothesis: "engine text \($i)"}],
+  excluded: {rig_losses: 1, rig_friction_steps: 2}}' >"$XB/hypotheses.json"
+cat >"$XB/reply.json" <<'EOF'
+{"hypotheses": [
+  {"id": "H1", "verdict": "confirmed", "evidence": ["shot-002", "[shot-002]", "shot-4", "shot-009", "shot-006"], "note": "seen it",
+   "need": "hacked", "hypothesis": "hacked", "source": "friction", "at": "shot-999", "run": "x/run-9"},
+  {"id": "h-2", "verdict": "refuted", "evidence": ["Look at shot-003, the bottom bar"], "note": "works"},
+  {"id": "3", "verdict": "confirmed", "evidence": ["shot-x", "shot-009"], "note": "I think so"},
+  {"id": "H-4", "verdict": "maybe", "evidence": ["shot-001"], "note": "hmm"},
+  {"id": "H-5", "verdict": "refuted", "evidence": ["shot-005"], "note": "only seen during a stall"},
+  {"id": "H-7", "verdict": "refuted", "evidence": [], "note": "nope"},
+  {"id": "H-99", "verdict": "confirmed", "evidence": ["shot-001"], "note": "ghost"}],
+ "findings": [
+  {"title": "No create button on the list", "kind": "missing_element", "severity": "major", "screen": "list", "heuristic": "h", "detail": "d", "evidence": ["[shot-001]", "shot-001"]},
+  {"title": "No evidence here", "kind": "feedback", "severity": "minor", "screen": "s", "heuristic": "h", "detail": "d", "evidence": ["shot-009"]},
+  {"title": "Odd kind", "kind": "weird", "severity": "blocker", "screen": "s", "heuristic": "h", "detail": "d", "evidence": ["see shot-004 please"]},
+  {"title": "", "kind": "label", "severity": "minor", "screen": "s", "heuristic": "h", "detail": "d", "evidence": ["shot-002"]},
+  {"title": "Only on a suspect step", "kind": "layout", "severity": "critical", "screen": "s", "heuristic": "h", "detail": "d", "evidence": ["shot-005"]}]}
+EOF
+# Six screenshots exist, the walk took five steps, shot-005 is suspect.
+XB_SHOTS='["shot-001","shot-002","shot-003","shot-004","shot-005","shot-006"]'
+XB_SUSPECT='["shot-005"]'
+XB_META='{"session":"20260301-000000","state":"demo","language":"pl","model":"stub-expert","steps":5,"outcome":"done","outcome_reason":"enough","cost_usd":0.05,"seconds":12,"tainted":true,"taint":[{"kind":"stall","at":"shot-005","seconds":400,"suspect_steps":["shot-005"]}]}'
+# xr [reply-file] — expert_result on the fixture, with that reply.
+xr() { expert_result "${1:-$XB/reply.json}" "$XB_SHOTS" "$XB_SUSPECT" "$XB/hypotheses.json" "$XB_META" 2>/dev/null; }
+xj="$(xr)"
+check "expert result: the walk's own fields, and what was excluded" \
+  "$(jq -c '[.expert, .session, .state, .language, .model, .steps, .outcome, .excluded.rig_losses, .excluded.rig_friction_steps]' <<<"$xj" 2>/dev/null)" \
+  '[1,"20260301-000000","demo","pl","stub-expert",5,"done",1,2]'
+check "expert result: every engine hypothesis is there, in order, with a verdict" \
+  "$(jq -c '[.hypotheses[] | [.id, .verdict]]' <<<"$xj" 2>/dev/null)" \
+  '[["H-1","confirmed"],["H-2","refuted"],["H-3","unclear"],["H-4","unclear"],["H-5","refuted"],["H-6","unclear"],["H-7","unclear"]]'
+check "expert result: evidence is shot-NNN, [shot-NNN] or a text with one; not taken, above the last step or malformed is dropped; no repeats" \
+  "$(jq -c '[.hypotheses[0, 1] | .evidence]' <<<"$xj" 2>/dev/null)" '[["shot-002"],["shot-003"]]'
+check "expert result: ids H1, h-2 and 3 are H-1, H-2 and H-3; an unknown id is dropped and named" \
+  "$(jq -c '[.hypotheses[0].note, .hypotheses[1].note, .dropped_hypothesis_ids]' <<<"$xj" 2>/dev/null)" '["seen it","works",["H-99"]]'
+check "expert result: the reply cannot overwrite the engine's fields" \
+  "$(jq -c '.hypotheses[0] | [.need, .hypothesis, .source, .at, .run]' <<<"$xj" 2>/dev/null)" '["Need 1","engine text 1","loss","shot-007","p1/run-1"]'
+check "expert result: confirmed or refuted with no valid evidence is unclear, the note says why first" \
+  "$(jq -c '[.hypotheses[2, 6] | (.note | type == "string" and . != "I think so" and . != "nope"), .evidence]' <<<"$xj" 2>/dev/null) $(jq -c '[(.hypotheses[2].note | endswith("I think so")), (.hypotheses[6].note | endswith("nope"))]' <<<"$xj" 2>/dev/null)" \
+  '[true,[],true,[]] [true,true]'
+check "expert result: a hypothesis the reply left out is unclear, not checked" \
+  "$(jq -c '.hypotheses[5] | [.verdict, .checked, (.note | test("not checked"))]' <<<"$xj" 2>/dev/null) $(jq -c '[.hypotheses[0, 1] | .checked]' <<<"$xj" 2>/dev/null)" \
+  '["unclear",false,true] [true,true]'
+check "expert result: a hypothesis whose evidence is all on suspect steps is rig?" \
+  "$(jq -c '[.hypotheses[0, 1, 4] | .rig]' <<<"$xj" 2>/dev/null)" '[false,false,true]'
+check "expert result: findings with valid evidence are kept as E-1…, a bad kind is other, a bad severity null" \
+  "$(jq -c '[.findings[] | [.id, .title, .kind, .severity, .evidence, .rig]]' <<<"$xj" 2>/dev/null)" \
+  '[["E-1","No create button on the list","missing_element","major",["shot-001"],false],["E-2","Odd kind","other",null,["shot-004"],false],["E-3","Only on a suspect step","layout","critical",["shot-005"],true]]'
+check "expert result: a finding with no valid evidence, or no title, is rejected with a reason" \
+  "$(jq -c '[.rejected[] | [.title, (.reason | type == "string" and length > 0)]]' <<<"$xj" 2>/dev/null)" '[["No evidence here",true],["",true]]'
+check "expert result: the counts match the lists" \
+  "$(jq -c '.counts | [.confirmed, .refuted, .unclear, .findings, .rejected]' <<<"$xj" 2>/dev/null)" "[1,2,4,3,2]"
+for bad in 'null' '[1,2]' '"just text"' '{}' '{"hypotheses":"x","findings":{}}'; do
+  printf '%s\n' "$bad" >"$XB/bad.json"
+  check "expert result: a reply $bad is no crash: every hypothesis unclear, no findings" \
+    "$(xr "$XB/bad.json" | jq -c '[(.hypotheses | length), ([.hypotheses[].verdict] | unique), (.findings | length), .counts.unclear, .counts.findings]' 2>/dev/null)" \
+    '[7,["unclear"],0,7,0]'
+done
+
+# C. The seeded score. Without an expert pass both files are byte for byte
+#    what they were before it came (the values below were taken from this
+#    stub before the change); with one, seeded-score.json is still the same,
+#    the expert gets seeded-score-expert.json from a call of its own, and
+#    seeded-score.md one more column and one paragraph.
+check "seeded: without an expert pass, seeded-score.json is what it was" "$(jq -c . "$NEW/seeded-score.json")" \
+  '{"build":"","total":5,"reachable":4,"reported":1,"noticed":1,"missed":2,"not_exercised":1,"recall":0.25,"recall_with_noticed":0.5,"defects":[{"id":"S1","defect":"a","verdict":"reported","runs":["p1/run-1"],"quote":"q"},{"id":"S2","defect":"b","verdict":"noticed"},{"id":"S3","defect":"c","verdict":"missed","runs":[],"quote":""},{"id":"S4","defect":"d","verdict":"not_exercised"},{"id":"S5","defect":"e","verdict":"missed"}]}'
+check "seeded: without an expert pass, seeded-score.md is byte for byte what it was" \
+  "$(cksum <"$NEW/seeded-score.md" | awk '{ print $1, $2 }')" "3250932625 602"
+SID_NEW="$(basename "$NEW")"
+mkdir -p "$T/seeded-pl" "$T/seeded-md" "$T/seeded-x"
+cp -R "$NEW" "$T/seeded-pl/"
+rm -f "$T/seeded-pl/$SID_NEW"/seeded-score*
+(SYNTHESIS_LANG=pl score_seeded "$T/seeded-pl/$SID_NEW" "$T/seeded.json") 2>/dev/null
+check "seeded: without an expert pass, the Polish seeded-score.md is byte for byte what it was" \
+  "$(cksum <"$T/seeded-pl/$SID_NEW/seeded-score.md" | awk '{ print $1, $2 }')" "2557740242 601"
+cp -R "$NEW" "$T/seeded-md/"
+rm -f "$T/seeded-md/$SID_NEW/seeded-score.md"
+render_seeded_md "$T/seeded-md/$SID_NEW" 2>/dev/null
+check "seeded: render_seeded_md with no expert score renders seeded-score.md as score_seeded did" \
+  "$(cksum 2>/dev/null <"$T/seeded-md/$SID_NEW/seeded-score.md" | awk '{ print $1, $2 }')" "3250932625 602"
+
+# The expert scorer is told apart by its system prompt: the personas' one
+# (seeded-score.md, unchanged) asks whether the personas caught each defect.
+cat >"$T/stub-seeded-claude" <<'EOF'
+#!/bin/bash
+if printf '%s\n' "$@" | grep -qF 'whether the personas caught it'; then
+  echo persona >>"$SEEDED_CALLS"
+  exec "$(dirname "$0")/stub-claude" "$@"
+fi
+cat >/dev/null
+echo expert >>"$SEEDED_CALLS"
+jq -cn '{type: "result", total_cost_usd: 0, result: "{\"defects\":[{\"id\":\"S1\",\"verdict\":\"reported\",\"where\":[\"E-1\"],\"quote\":\"q1\"},{\"id\":\"S2\",\"verdict\":\"noticed\",\"where\":[\"H-1\"],\"quote\":\"q2\"},{\"id\":\"S3\",\"verdict\":\"made up\"},{\"id\":\"S4\",\"verdict\":\"reported\",\"where\":[\"H-1\"],\"quote\":\"q4\"}]}"}'
+EOF
+chmod +x "$T/stub-seeded-claude"
+SX="$T/seeded-x/$SID_NEW"
+cp -R "$NEW" "$T/seeded-x/"
+rm -f "$SX"/seeded-score*
+mkdir -p "$SX/expert/steps" "$SX/expert/shots"
+: >"$SX/expert/shots/shot-001.png"
+jq -cn '{see: "a list", expect: "x", do: "looked", surprise: "no add button", need: "walkthrough", need_no: 0, action: {type: "wait"}}' >"$SX/expert/steps/shot-001.json"
+jq -n --arg sid "$SID_NEW" '{expert: 1, session: $sid, state: "fresh", language: "en", model: "stub", steps: 3, outcome: "done",
+  outcome_reason: "", cost_usd: 0, seconds: 1, tainted: false, taint: [], excluded: {rig_losses: 0, rig_friction_steps: 0},
+  counts: {confirmed: 1, refuted: 0, unclear: 0, findings: 1, rejected: 1},
+  hypotheses: [{id: "H-1", source: "loss", run: "p1/run-1", runs: ["p1/run-1"], personas: ["p1"], need_no: 1, need: "Save a note",
+    how: "gave_up", at: "shot-001", left_at: null, screen: null, label: null, steps: null, quotes: [], notes: {at: null, left_at: null},
+    hypothesis: "The person could not tell the note was saved", verdict: "confirmed", evidence: ["shot-002"],
+    note: "note-marker-31 no confirmation appears after saving", checked: true, rig: false}],
+  findings: [{id: "E-1", title: "finding-marker-58 No add button on the list screen", kind: "missing_element", severity: "major",
+    screen: "list", heuristic: "h", detail: "d", evidence: ["shot-003"], rig: false}],
+  rejected: [{title: "rejected-marker-77 ghost", kind: "other", severity: null, screen: "x", heuristic: "h", detail: "d",
+    evidence: [], reason: "no screenshot of this walk"}],
+  dropped_hypothesis_ids: []}' >"$SX/expert.json"
+printf '# Expert\n' >"$SX/expert.md"
+: >"$T/seeded-calls"
+(CLAUDE_BIN="$T/stub-seeded-claude" SEEDED_CALLS="$T/seeded-calls" score_seeded "$SX" "$T/seeded.json") 2>/dev/null
+check "seeded, expert: one call for the personas, then one of its own for the expert" "$(tr '\n' ' ' <"$T/seeded-calls")" "persona expert "
+check "seeded, expert: seeded-score.json stays byte for byte the same; the expert's score is a file of its own" \
+  "$(cmp -s "$SX/seeded-score.json" "$NEW/seeded-score.json" && echo same) $([ -s "$SX/seeded-score-expert.json" ] && echo expert-file)" "same expert-file"
+check "seeded, expert: recall over the reachable defects; skipped and unknown verdicts count as missed" \
+  "$(jq -c '[.reported, .noticed, .missed, .not_exercised, .reachable, .recall, .recall_with_noticed]' "$SX/seeded-score-expert.json" 2>/dev/null)" '[2,1,2,0,5,0.4,0.6]'
+check "seeded, expert: one row per planted defect, with the expert's verdict" \
+  "$(jq -c '[.defects[] | [.id, .verdict]]' "$SX/seeded-score-expert.json" 2>/dev/null)" \
+  '[["S1","reported"],["S2","noticed"],["S3","missed"],["S4","reported"],["S5","missed"]]'
+xmd="$SX/seeded-score.md"
+check "seeded, expert: seeded-score.md has one more column, Expert, in the header and in every row" \
+  "$(grep '^| ID |' "$xmd" 2>/dev/null | awk -F'|' '{ print NF - 1 }') $(grep -c '^| ID |.*Expert' "$xmd" 2>/dev/null) $(grep '^| S' "$xmd" 2>/dev/null | awk -F'|' '{ print NF - 1 }' | sort -u | tr '\n' ' ')$(grep -c '^| S' "$xmd" 2>/dev/null)" \
+  "8 1 8 5"
+check "seeded, expert: a row has the personas' verdict and the expert's" \
+  "$(grep '^| S4 |' "$xmd" 2>/dev/null | grep -c 'not_exercised.*reported')" "1"
+check "seeded, expert: with the expert column, the personas' recall line is unchanged" \
+  "$(grep -c '^| ID |.*Expert' "$xmd" 2>/dev/null) $(grep -cxF "**Recall: 1/4 = 0.25** (reported by the personas; defects nobody reached are left out of the denominator). Counting what was only noticed in the turn notes: 2/4. Out of this session's reach: 1 of 5." "$xmd" 2>/dev/null)" "1 1"
+check "seeded, expert: one paragraph more, about the expert, with its own recall; the rest of the text as it was" \
+  "$(grep -v '^[|#]' "$xmd" 2>/dev/null | grep -i 'expert' | grep -vxF -f "$NEW/seeded-score.md" | wc -l | tr -d ' ') $(grep -v '^[|#]' "$xmd" 2>/dev/null | grep -i 'expert' | grep -c '2/5') $(grep -v '^|' "$NEW/seeded-score.md" | grep -v '^$' | grep -cvxF -f "$xmd" 2>/dev/null)" \
+  "1 1 0"
+check "seeded, expert: the personas' evidence is the same with and without the expert directory" \
+  "$([ "$(seeded_evidence "$SX")" = "$(seeded_evidence "$NEW")" ] && echo same)" "same"
+xev="$(seeded_expert_evidence "$SX" 2>/dev/null)"
+check "seeded, expert: the expert's evidence has its findings and its hypotheses' notes, no rejected finding, no persona report" \
+  "$(for m in E-1 finding-marker-58 H-1 note-marker-31 rejected-marker-77 'nothing told me it saved'; do grep -cF -- "$m" <<<"$xev" | awk '{ printf "%s ", ($1 > 0) ? "in" : "out" }'; done)" \
+  "in in in in out out "
+x_md_sum="$(cksum 2>/dev/null <"$xmd" | awk '{ print $1, $2 }')"
+rm -f "$SX/seeded-score-expert.json"
+: >"$T/seeded-calls"
+(CLAUDE_BIN="$T/stub-seeded-claude" SEEDED_CALLS="$T/seeded-calls" score_seeded_expert "$SX" "$T/seeded.json") 2>/dev/null
+check "seeded, expert: score_seeded_expert alone makes only the expert's call and leaves seeded-score.json alone" \
+  "$(tr '\n' ' ' <"$T/seeded-calls")$(jq -c '[.reported, .reachable]' "$SX/seeded-score-expert.json" 2>/dev/null) $(cmp -s "$SX/seeded-score.json" "$NEW/seeded-score.json" && echo same)" \
+  "expert [2,5] same"
+render_seeded_md "$SX" 2>/dev/null
+check "seeded, expert: render_seeded_md gives the same seeded-score.md again, with the expert column" \
+  "$(cksum 2>/dev/null <"$xmd" | awk '{ print $1, $2 }') $(grep -c '^| ID |.*Expert' "$xmd" 2>/dev/null)" "$x_md_sum 1"
+
 # --- what every model call starts with, against a stand-in CLI -------------------------------
 
 # The stand-in writes down its environment and arguments. The synthesis is the call
@@ -1970,6 +2269,117 @@ check "prompts: on web the persona is offered paste, delete, and the browser's B
 - {"type": "give_up", "reason": "..."}  (you have had enough and close the app)'
 check "prompts: on web, avoided gestures are still not offered" \
   "$(rendered web actions '{"avoids":["long_press","swipe"]}' | grep -c 'long_press\|"swipe"') $(rendered web actions '{"avoids":["long_press","swipe"]}' | grep -c '"paste"')" "0 1"
+
+# --- the expert pass: its settings, its prompts, where run.sh calls it ----------------------------
+#
+# F. load_config: EXPERT is 0 or 1; EXPERT_STATE is one of STATES (the first by
+#    default) and EXPERT_LANG one of APP_LANGUAGES (the first by default), from
+#    config.sh or the environment; the steps, the model and the focus have
+#    defaults. Anything else dies before a device is touched.
+# xcfg <name> [config-line]... — an Android config with two states and two
+# languages, plus the lines given.
+xcfg() {
+  local d="$T/lc/$1"
+  shift
+  mkdir -p "$d"
+  echo 'A notes app.' >"$d/brief.md"
+  printf '%s\n' 'APP_ID=com.example.fake' "APP_REPO=\"$T/lc\"" 'STATES="fresh demo"' 'APP_LANGUAGES="pl en"' 'MODEL_PERSONA=haiku' "$@" >"$d/config.sh"
+}
+# xlc <name> <snippet> — lc_load with none of the expert keys in the environment.
+xlc() { (unset EXPERT EXPERT_STATE EXPERT_LANG EXPERT_MAX_STEPS MODEL_EXPERT EXPERT_FOCUS; lc_load "$@"); }
+XKEYS='printf "%s|" "${EXPERT-unset}" "${EXPERT_STATE-unset}" "${EXPERT_LANG-unset}" "${EXPERT_MAX_STEPS-unset}" "${MODEL_EXPERT-unset}" "${EXPERT_FOCUS-unset}"'
+xcfg expert
+xcfg expert-set 'EXPERT=1' 'EXPERT_STATE=demo' 'EXPERT_LANG=en' 'EXPERT_MAX_STEPS=30' 'MODEL_EXPERT=opus' 'EXPERT_FOCUS="the editor"'
+xcfg expert-badstate 'EXPERT_STATE=nosuch'
+xcfg expert-badlang 'EXPERT_LANG=de'
+xcfg expert-two 'EXPERT=2'
+xcfg expert-steps-word 'EXPERT_MAX_STEPS=many'
+xcfg expert-steps-zero 'EXPERT_MAX_STEPS=0'
+xcfg expert-steps-neg 'EXPERT_MAX_STEPS=-5'
+check "load_config, expert: off, the first state and language, 80 steps, the persona model, no focus" "$(xlc expert "$XKEYS")" "0|fresh|pl|80|haiku||"
+check "load_config, expert: config.sh sets every expert key" "$(xlc expert-set "$XKEYS")" "1|demo|en|30|opus|the editor|"
+check "load_config, expert: EXPERT_STATE from the environment counts when config.sh does not set it" \
+  "$( (unset EXPERT EXPERT_LANG EXPERT_MAX_STEPS MODEL_EXPERT EXPERT_FOCUS; export EXPERT_STATE=demo; lc_load expert 'printf %s "$EXPERT_STATE"') 2>/dev/null)" "demo"
+check "load_config, expert: an EXPERT_STATE that is not in STATES dies, and says so" \
+  "[$(xlc expert-badstate 'echo survived')] $(grep -q 'EXPERT_STATE' "$T/lc/err" && echo said)" "[] said"
+check "load_config, expert: an EXPERT_LANG that is not in APP_LANGUAGES dies, and says so" \
+  "[$(xlc expert-badlang 'echo survived')] $(grep -q 'EXPERT_LANG' "$T/lc/err" && echo said)" "[] said"
+check "load_config, expert: EXPERT=2 dies, and says so" \
+  "[$(xlc expert-two 'echo survived')] $(grep -q 'EXPERT' "$T/lc/err" && echo said)" "[] said"
+for xs in word zero neg; do
+  check "load_config, expert: an EXPERT_MAX_STEPS that is not a positive integer ($xs) dies, and says so" \
+    "[$(xlc "expert-steps-$xs" 'echo survived')] $(grep -q 'EXPERT_MAX_STEPS' "$T/lc/err" && echo said)" "[] said"
+done
+
+# The synthesis snapshot (SYNTHESIS_SCOPE) leaves the expert's files out, as it
+# leaves out the synthesis's own.
+check "scope snapshot: the expert's files stay out of the synthesis snapshot" \
+  "$(
+    APP_REPO="$T/xscope/app"
+    SYNTHESIS_SCOPE=""
+    s="$APP_REPO/qa/sessions/20260301-000000"
+    mkdir -p "$s/expert/shots" "$s/p1/run-1"
+    for f in funnel.md p1/run-1/report.md expert.json expert.md seeded-score-expert.json expert/shots/shot-001.png expert/hypotheses.json; do : >"$s/$f"; done
+    d="$(scope_snapshot "$s" 2>/dev/null)" && [ -n "$d" ] && (cd "$d/qa/sessions/20260301-000000" && find . -type f | LC_ALL=C sort | tr '\n' ' ')
+    [ -z "$d" ] || rm -rf "$d"
+  )" "./funnel.md ./p1/run-1/report.md "
+
+# The three new prompts render with every key filled on every platform, and
+# take the keys they are meant to show.
+for c in android android-ime web web-desktop; do
+  for pname in expert expert-report seeded-score-expert; do
+    (
+      export T_NEEDS='needs-dummy-marker' T_HYPOTHESES='hypotheses-dummy-marker' \
+        T_OUTCOME='outcome-dummy-marker' T_HISTORY='history-dummy-marker'
+      rendered "$c" "$pname"
+    ) >"$T/lc/x-$c-$pname.md" 2>/dev/null
+  done
+done
+check "prompts, expert: expert.md, expert-report.md and seeded-score-expert.md render with no key left on android, android-ime, web and web-desktop" \
+  "$(cat "$T"/lc/x-*.md | grep -c '{{') $(for f in "$T"/lc/x-*.md; do [ -s "$f" ] && printf x; done)" "0 xxxxxxxxxxxx"
+check "prompts, expert: expert.md shows the hypotheses and the personas' needs" \
+  "$(grep -q hypotheses-dummy-marker "$T/lc/x-android-expert.md" && echo hypotheses) $(grep -q needs-dummy-marker "$T/lc/x-android-expert.md" && echo needs)" "hypotheses needs"
+check "prompts, expert: expert-report.md opens with its heading and shows the outcome and the history" \
+  "$(sed -n 1p "$PROMPTS_DIR/expert-report.md" 2>/dev/null)|$(grep -q outcome-dummy-marker "$T/lc/x-android-expert-report.md" && echo outcome) $(grep -q history-dummy-marker "$T/lc/x-android-expert-report.md" && echo history)" \
+  "# Your expert report|outcome history"
+# App details live in the app's config, never in the engine.
+XFILES="$PROMPTS_DIR/expert.md $PROMPTS_DIR/expert-report.md $PROMPTS_DIR/seeded-score-expert.md $DIR/lib/expert.sh"
+check "expert: no app's words in the new prompts or lib/expert.sh" \
+  "$(for f in $XFILES; do cat "$f" 2>/dev/null; done | grep -ciE 'keeptaste|recipe|cookbook|przepis|książk|juice|plant diary') $(for f in $XFILES; do [ -s "$f" ] && printf x; done)" \
+  "0 xxxx"
+check "expert: lib/expert.sh never touches the ledger" \
+  "$(if [ -f "$DIR/lib/expert.sh" ]; then grep -c 'ledger_' "$DIR/lib/expert.sh"; else echo missing; fi)" "0"
+
+# Where run.sh calls it: after the synthesis and its ledger, before the
+# seeded score and the archive (close_session); --synthesize-only closes the
+# session too; --expert-only leaves before a new session is made.
+check "run.sh: the expert pass runs after the synthesis, before the session is closed" \
+  "$(awk '/^  synthesize "\$SESSION"/ && !y { y = NR } y && !e && /expert_pass "\$SESSION"/ { e = NR } e && !c && /close_session "\$SESSION"/ { c = NR } END { print (y && e && c) ? "in order" : "not in order" }' "$DIR/run.sh")" "in order"
+check "run.sh: synthesize() neither scores nor archives; close_session() does both" \
+  "$(awk '/^synthesize\(\) \{/ { s = 1 } s && /score_seeded|archive_session/ { bad = 1 } s && /^}/ { s = 0 }
+    /^close_session\(\) \{/ { c = 1 } c && /score_seeded/ { cs = 1 } c && /archive_session/ { ca = 1 } c && (/^}/ || /; }$/) { c = 0 }
+    END { print (!bad && cs && ca) ? "split" : "not split" }' "$DIR/run.sh")" "split"
+check "run.sh: --synthesize-only synthesizes, then closes the session" \
+  "$(awk '/^if \[ -n "\$SYNTH_ONLY" \]/ { b = 1 } b && !y && /synthesize "\$SYNTH_ONLY"/ { y = NR } b && y && !c && /close_session "\$SYNTH_ONLY"/ { c = NR } b && /^fi/ { b = 0 } END { print (y && c) ? "both" : "not both" }' "$DIR/run.sh")" "both"
+check "run.sh: --expert-only runs after the app is installed and exits before a session is made" \
+  "$(awk '/^APP_VERSION="\$\(app_version\)"/ && !a { a = NR } a && !x && /expert_pass / { x = NR } x && !z && /(^|[[:space:];])exit([[:space:]]|$)/ { z = NR } /^SESSION_ID=/ && !s { s = NR } END { print (a && x && z && s && z < s) ? "before" : "not before" }' "$DIR/run.sh")" "before"
+check "run.sh: the --expert and --expert-only flags, documented in the header" \
+  "$(grep -cE '^[[:space:]]+--expert\)' "$DIR/run.sh") $(grep -cE '^[[:space:]]+--expert-only\)' "$DIR/run.sh") $(grep -cE '^#   --expert ' "$DIR/run.sh") $(grep -cE '^#   --expert-only DIR' "$DIR/run.sh")" "1 1 1 1"
+check "run.sh: lib/expert.sh is sourced" "$(grep -c '^source "\$DIR/lib/expert\.sh"' "$DIR/run.sh")" "1"
+# --expert needs a device, so with --synthesize-only or --score-only it dies.
+# The session directory is empty and the stand-in CLI answers, so nothing
+# could reach a model even if it did not.
+xcfg expert-run "RUNS_DIR=\"$T/xrun/runs\"" "HISTORY_DIR=\"$T/xrun/history\""
+mkdir -p "$T/xrun/session"
+xrun_out="$(cd "$T" && env -u EXPERT ANDROID_SERIAL=emulator-5554 CLAUDE_BIN="$T/stub-claude" PATH="$T/bin:$PATH" \
+  "$BASH" "$DIR/run.sh" "$T/lc/expert-run" --expert --synthesize-only "$T/xrun/session" 2>&1)"
+xrun_rc=$?
+xrun_out2="$(cd "$T" && env -u EXPERT ANDROID_SERIAL=emulator-5554 CLAUDE_BIN="$T/stub-claude" PATH="$T/bin:$PATH" \
+  "$BASH" "$DIR/run.sh" "$T/lc/expert-run" --expert --score-only "$T/xrun/session" --seeded "$T/seeded.json" 2>&1)"
+xrun_rc2=$?
+check "run.sh: --expert with --synthesize-only or --score-only dies and points to --expert-only" \
+  "$([ "$xrun_rc" != 0 ] && echo died) $(grep -c 'use --expert-only' <<<"$xrun_out") $([ "$xrun_rc2" != 0 ] && echo died) $(grep -c 'use --expert-only' <<<"$xrun_out2")" \
+  "died 1 died 1"
 
 # --- the Android preflight, against the stand-in adb --------------------------------------------------
 #
@@ -2608,6 +3018,227 @@ check "report claims: a report with no how-it-went part keeps the judge's claims
   '["judge",[true,true]] 0 no-jsonl'
 check "report claims: no judge answer is null, with no call" \
   "$(: >"$T/dev/model-calls"; (CLAUDE_BIN="$T/stub-loop-claude"; report_claims '{"needs":["a","b"]}' "$RC" done null) 2>>"$T/loop/log") $(grep -c '^claims$' "$T/dev/model-calls")" "null 0"
+
+# --- the expert pass, end to end, with no device and no model ------------------------------------
+#
+# expert_pass on a session made of the loop's first run and a run with three
+# losses, against the same stand-in adb and sips, and a stand-in CLI that
+# answers the expert's turns from the queue, its report from a file, and the
+# two seeded scorers from a file each (told apart by the system prompt: the
+# personas' one asks whether the personas caught each defect).
+#
+# E. The walk: the expert's state and language, the device's own profile, the
+#    open hypotheses in every turn, the need numbers checked against the
+#    hypotheses, the reply checked, expert.json and expert.md.
+# D. Every persona file byte for byte the same afterwards, and every persona
+#    aggregate (funnel.md, session_runs, the ledger) blind to the expert.
+cat >"$T/stub-expert-claude" <<'EOF'
+#!/bin/bash
+D="${FAKE_DEVICE:?}"
+msg="$(cat)"
+text="$(printf '%s' "$msg" | jq -r '.message.content[0].text')"
+case "$text" in
+  "TURN "*)
+    kind=turn
+    printf '%s' "$text" >"$D/turn-$(grep -c '^turn$' "$D/model-calls" 2>/dev/null | tr -d ' ').txt"
+    reply="$(head -n 1 "$D/turns")"
+    tail -n +2 "$D/turns" >"$D/turns.tmp" && mv "$D/turns.tmp" "$D/turns"
+    ;;
+  "# Your expert report"*) kind=expert-report; reply="$(cat "$D/expert-report")" ;;
+  *)
+    if printf '%s\n' "$@" | grep -qF 'whether the personas caught it'; then
+      kind=seeded-score; reply="$(cat "$D/seeded-score")"
+    else
+      kind=expert-score; reply="$(cat "$D/expert-score")"
+    fi
+    ;;
+esac
+echo "$kind" >>"$D/model-calls"
+{ printf '%s\n' "$text"; printf '%s\n' "$@"; } >>"$D/input-$kind"
+jq -cn --arg r "$reply" '{type: "result", total_cost_usd: 0.01, result: $r}'
+EOF
+chmod +x "$T/stub-expert-claude"
+# xe_run <command>... — runs it with the settings load_config and device_check
+# would have set for an expert pass, the config's hooks as functions.
+xe_run() {
+  (
+    sleep() { :; }
+    export PATH="$T/bin:$PATH"
+    ANDROID_SERIAL=fake-device APP_ID=com.example.fake CLAUDE_BIN="$T/stub-expert-claude"
+    BRIEF_FILE="$T/loop/brief.md" STATES="fresh demo" APP_LANGUAGES="en pl"
+    STATE_DESC_fresh="A fresh install." STATE_DESC_demo="The app with a few notes in it."
+    STATE_PERSONA_fresh="You have just installed the app." STATE_PERSONA_demo="You have used the app for a while."
+    EXPERT=1 EXPERT_STATE=demo EXPERT_LANG=pl EXPERT_MAX_STEPS=6 MODEL_EXPERT=stub-expert EXPERT_FOCUS=""
+    MAX_STEPS=10 SETTLE_SECONDS=0 POST_STALL_WAIT=0 CAPTURE_SETTLE_SECONDS=0 STATE_MAX_CHARS=24000
+    SHOT_WIDTH=540 SHOT_HEIGHT=1200 DEV_W=1080 DEV_H=2400 SCALE=2.000000 UI_HINTS=text
+    MODEL_PERSONA=stub MODEL_JUDGE=stub
+    reset_app() { echo "$*" >>"$FAKE_DEVICE/resets"; }
+    capture_state() { echo "$1" >>"$FAKE_DEVICE/reads"; echo "- an old note"; }
+    "$@"
+  ) 2>>"$T/loop/log"
+}
+# xcks <session> — a checksum of every file the expert pass must not touch.
+xcks() {
+  (cd "$1" && find . -type f ! -path './expert/*' ! -name '*expert*' ! -name 'seeded-score.md' |
+    LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(cksum <"$f" | awk '{ print $1, $2 }')"; done)
+}
+XE="$T/xe/20260401-000000"
+mkdir -p "$XE/p1"
+cp -R "$T/loop/p1/run-1" "$XE/p1/run-1"
+X="$XE/p2/run-1"
+frun "$X" p2 1 give_up "$FNEEDS3"
+fstep "$X" 1 1
+fstep "$X" 2 1
+fstep "$X" 3 2
+fstep "$X" 4 2
+fstep "$X" 5 1
+fjudge "$X" give_up not_met:false not_met:false not_met:false
+jq -s '{personas: [.[] | {id, name, language, start_state, needs}]}' "$XE/p1/run-1/persona.json" "$X/persona.json" >"$XE/personas.json"
+jq -s '{session: "20260401-000000", app: "Selftest", version: "1.0", engine: "", runs: .}' "$XE"/*/run-*/summary.json >"$XE/summary.json"
+write_funnel "$XE" 2>/dev/null
+echo '{"defects":[{"id":"S1","verdict":"reported","runs":["p2/run-1"],"quote":"q"}]}' >"$T/dev/seeded-score"
+echo '{"defects":[{"id":"S1","verdict":"reported","where":["E-1"],"quote":"q"}]}' >"$T/dev/expert-score"
+xe_run score_seeded "$XE" "$T/seeded.json" >/dev/null
+xe_before="$(xcks "$XE")"
+xe_ledger="$(cksum 2>/dev/null <"$HISTORY_DIR/findings.json")"
+
+# The hypotheses: p2's three losses (H-1 gave up at shot-005, H-2 switched at
+# shot-004 to shot-005, H-3 never started), then p1's one friction step (H-4).
+# The expert labels its turns 1, "2" and 99 (not a hypothesis), and reports
+# H-1 confirmed, H-2 refuted, H-3 unclear, nothing on H-4, one finding on its
+# own screenshot and one on a screenshot it never took.
+xturn() { turn "$2" | jq -c --argjson no "$1" '. + {need_no: $no, surprise: "no add button here"}'; }
+loop_reset "$(xturn 1 '{"type": "tap", "x": 100, "y": 200}')" "$(xturn '"2"' '{"type": "tap", "x": 100, "y": 300}')" \
+  "$(xturn 99 '{"type": "done", "reason": "seen enough"}')"
+rm -f "$T/dev/resets"
+cat >"$T/dev/expert-report" <<'EOF'
+{"hypotheses": [
+  {"id": "H-1", "verdict": "confirmed", "evidence": ["shot-001"], "note": "the save gives no sign"},
+  {"id": "H-2", "verdict": "refuted", "evidence": ["shot-002"], "note": "search works"},
+  {"id": "H-3", "verdict": "unclear", "evidence": [], "note": "did not get there"}],
+ "findings": [
+  {"title": "No add button on the list", "kind": "missing_element", "severity": "major", "screen": "list", "heuristic": "Visibility", "detail": "d", "evidence": ["shot-002"]},
+  {"title": "Ghost", "kind": "other", "severity": "minor", "screen": "x", "heuristic": "h", "detail": "d", "evidence": ["shot-009"]}]}
+EOF
+xe_run expert_pass "$XE" >/dev/null
+xe_rc=$?
+xsys="$(ls "$XE/expert/system-prompt.md" "$XE/expert/steps/system-prompt.md" 2>/dev/null | head -n 1)"
+check "expert walk: expert_pass returns 0 and writes expert.json and expert.md" \
+  "$xe_rc $([ -s "$XE/expert.json" ] && echo json) $([ -s "$XE/expert.md" ] && echo md)" "0 json md"
+check "expert walk: the model calls are three turns and the expert's report" "$(tr '\n' ' ' <"$T/dev/model-calls")" "turn turn turn expert-report "
+check "expert walk: the turns and the report run on MODEL_EXPERT" \
+  "$(sed -n '/^--model$/{n;p;}' "$T/dev/input-turn" "$T/dev/input-expert-report" 2>/dev/null | sort -u | tr '\n' ' ')" "stub-expert "
+check "expert walk: the app is reset to EXPERT_STATE in EXPERT_LANG" "$(tr '\n' '|' 2>/dev/null <"$T/dev/resets")" "demo pl|"
+check "expert walk: the device keeps its own font and theme, and the end state is not read" \
+  "$([ -d "$XE/expert/shots" ] && echo walked) $(calls_matching 'settings put system font_scale') $(calls_matching '^shell cmd uimode night [a-z]') $(wc -l <"$T/dev/reads" | tr -d ' ')" "walked 0 0 0"
+check "expert walk: hypotheses.json has the four hypotheses" "$(jq '.hypotheses | length' "$XE/expert/hypotheses.json" 2>/dev/null)" "4"
+check "expert walk: the system prompt has no key left, every hypothesis, and the personas' needs" \
+  "$([ -s "$xsys" ] && echo there) $(grep -c '{{' "$xsys" 2>/dev/null) $(for h in H-1 H-2 H-3 H-4; do grep -qw -- "$h" "$xsys" 2>/dev/null && printf "%s " "$h"; done)$(grep -cF -- "$FN3" "$xsys" 2>/dev/null | awk '{ print ($1 > 0) ? "needs" : "no-needs" }')" \
+  "there 0 H-1 H-2 H-3 H-4 needs"
+check "expert walk: a persona's screenshot is named by its run and step in the system prompt" \
+  "$(grep -cF 'p2/run-1 step 005' "$xsys" 2>/dev/null | awk '{ print ($1 > 0) ? "yes" : "no" }')" "yes"
+check "expert walk: every turn names the hypotheses no turn has been labelled with yet" \
+  "$(for i in 0 1 2; do grep -oE 'H-[0-9]+' "$T/dev/turn-$i.txt" 2>/dev/null | LC_ALL=C sort -u | tr '\n' ' '; printf '| '; done)" \
+  "H-1 H-2 H-3 H-4 | H-2 H-3 H-4 | H-3 H-4 | "
+check "expert walk: the open hypotheses come before the screen" \
+  "$(awk '/H-3/ && !h { h = NR } /^Below is / && !b { b = NR } END { print (h && b && h < b) ? "before" : "not before" }' "$T/dev/turn-1.txt" 2>/dev/null)" "before"
+check "expert walk: the step files hold need_no checked against the hypotheses (99 is none of them)" \
+  "$(jq -cs '[.[].need_no]' "$XE"/expert/steps/shot-[0-9][0-9][0-9].json 2>/dev/null)" "[1,2,null]"
+check "expert walk: timing.tsv has the setup, three turns and the close" \
+  "$(cut -f1 "$XE/expert/steps/timing.tsv" 2>/dev/null | tr '\n' ' ')" "reset shot-001 shot-002 shot-003 close "
+check "expert walk: expert.json, the walk's fields" \
+  "$(jq -c '[.expert, .session, .state, .language, .model, .steps, .outcome]' "$XE/expert.json" 2>/dev/null)" \
+  '[1,"20260401-000000","demo","pl","stub-expert",3,"done"]'
+check "expert walk: expert.json, the verdicts; the one left out is not checked" \
+  "$(jq -c '[.hypotheses[] | [.id, .verdict, .checked]]' "$XE/expert.json" 2>/dev/null)" \
+  '[["H-1","confirmed",true],["H-2","refuted",true],["H-3","unclear",true],["H-4","unclear",false]]'
+check "expert walk: expert.json, a finding on a screenshot the walk never took is rejected" \
+  "$(jq -c '[[.findings[] | [.id, .title]], [.rejected[] | .title]]' "$XE/expert.json" 2>/dev/null)" '[[["E-1","No add button on the list"]],["Ghost"]]'
+check "expert walk: expert.md links the expert's own screenshots and the personas' at, relative to the session" \
+  "$(for l in 'expert/shots/shot-001.png' 'expert/shots/shot-002.png' 'p2/run-1/shots/shot-005.png'; do grep -qF "]($l)" "$XE/expert.md" 2>/dev/null && printf 'yes ' || printf 'no '; done)" \
+  "yes yes yes "
+check "expert walk: expert.md ends with every turn note, linked to its shot, with the findings that cite the shot" \
+  "$(grep -cE '^- \[shot-00[1-3]\]\(expert/shots/shot-00[1-3]\.png\) .* — no add button here$' "$XE/expert.md" 2>/dev/null) $(grep -cE '^- \[shot-00[1-3]\].*\(E-1\) — no add button here$' "$XE/expert.md" 2>/dev/null) $(tail -n 1 "$XE/expert.md" | grep -c 'no add button here')" \
+  "3 1 1"
+check "expert walk: no expert/run-* directory, so no persona aggregate picks it up" \
+  "$([ -d "$XE/expert/shots" ] && echo walked) $(ls -d "$XE"/expert/run-* 2>/dev/null | wc -l | tr -d ' ')" "walked 0"
+
+# D. Then the seeded score again, now with the expert's column.
+: >"$T/dev/model-calls"
+xe_run score_seeded "$XE" "$T/seeded.json" >/dev/null
+check "expert walk, seeded: the personas' scorer, then the expert's" "$(tr '\n' ' ' <"$T/dev/model-calls")" "seeded-score expert-score "
+check "expert walk, seeded: the expert's score is its own file" \
+  "$(jq -c '[.reported, .missed, .reachable]' "$XE/seeded-score-expert.json" 2>/dev/null)" "[1,4,5]"
+check "expert walk: every file outside the expert's is byte for byte what it was, seeded-score.json included" \
+  "$([ "$(xcks "$XE")" = "$xe_before" ] && echo same) $([ -s "$XE/expert.json" ] && echo with-expert)" "same with-expert"
+check "expert walk: the ledger is untouched" "$([ "$(cksum 2>/dev/null <"$HISTORY_DIR/findings.json")" = "$xe_ledger" ] && echo same) $([ -s "$XE/expert.json" ] && echo with-expert)" "same with-expert"
+mkdir -p "$T/xe-copy"
+cp -R "$XE" "$T/xe-copy/"
+XC="$T/xe-copy/$(basename "$XE")"
+rm -rf "$XC/expert" "$XC"/expert.* "$XC"/seeded-score-expert*
+write_funnel "$XE" 2>/dev/null
+write_funnel "$XC" 2>/dev/null
+check "expert walk: funnel.md and every funnel.json are the same with and without the expert's files" \
+  "$(cmp -s "$XE/funnel.md" "$XC/funnel.md" && cmp -s "$XE/p1/run-1/funnel.json" "$XC/p1/run-1/funnel.json" && cmp -s "$XE/p2/run-1/funnel.json" "$XC/p2/run-1/funnel.json" && echo same) $([ -d "$XE/expert" ] && echo with-expert)" \
+  "same with-expert"
+check "expert walk: compare's runs are the same with and without the expert's files" \
+  "$([ "$(session_runs "$XE")" = "$(session_runs "$XC")" ] && echo same) $([ -d "$XE/expert" ] && echo with-expert)" "same with-expert"
+
+# run.sh --expert-only on that session, already scored, end to end: the
+# config's own hooks, the stand-in adb, sips and CLI, no isolation check, and
+# sleep and caffeinate as no-ops. It walks again (the earlier pass is
+# replaced), scores only the expert, and makes no new session.
+XR="$T/xr"
+mkdir -p "$XR/cfg" "$XR/runs" "$XR/history" "$XR/bin"
+printf '#!/bin/bash\nexit 0\n' >"$XR/bin/sleep"
+cp "$XR/bin/sleep" "$XR/bin/caffeinate"
+chmod +x "$XR/bin/sleep" "$XR/bin/caffeinate"
+echo 'A notes app. Write a note, find it again.' >"$XR/cfg/brief.md"
+cat >"$XR/cfg/config.sh" <<EOF
+APP_ID=com.example.fake
+APP_NAME=Selftest
+APP_REPO="$XR"
+RUNS_DIR="$XR/runs"
+HISTORY_DIR="$XR/history"
+STATES="fresh demo"
+APP_LANGUAGES="en pl"
+STATE_DESC_fresh="A fresh install."
+STATE_DESC_demo="The app with a few notes in it."
+STATE_PERSONA_fresh="You have just installed the app."
+STATE_PERSONA_demo="You have used the app for a while."
+EXPERT_STATE=demo
+EXPERT_LANG=pl
+EXPERT_MAX_STEPS=6
+MODEL_PERSONA=stub
+MODEL_JUDGE=stub
+MODEL_EXPERT=stub-expert
+MAX_STEPS=10
+SETTLE_SECONDS=0
+POST_STALL_WAIT=0
+CAPTURE_SETTLE_SECONDS=0
+UI_HINTS=text
+reset_app() { echo "\$*" >>"\$FAKE_DEVICE/resets"; }
+capture_state() { echo "\$1" >>"\$FAKE_DEVICE/reads"; echo "- an old note"; }
+EOF
+XRS="$XR/runs/$(basename "$XE")"
+cp -R "$XE" "$XRS"
+xr_before="$(xcks "$XRS")"
+xr_dirs="$(ls "$XR/runs")"
+loop_reset "$(xturn 1 '{"type": "tap", "x": 100, "y": 200}')" "$(xturn '"2"' '{"type": "tap", "x": 100, "y": 300}')" \
+  "$(xturn 99 '{"type": "done", "reason": "seen enough"}')"
+rm -f "$T/dev/resets"
+xr_out="$(cd "$T" && env -u EXPERT -u EXPERT_STATE -u EXPERT_LANG -u EXPERT_MAX_STEPS -u MODEL_EXPERT -u EXPERT_FOCUS \
+  ANDROID_SERIAL=emulator-5554 CLAUDE_BIN="$T/stub-expert-claude" PATH="$XR/bin:$T/bin:$PATH" \
+  "$BASH" "$DIR/run.sh" "$XR/cfg" --expert-only "$XRS" --skip-isolation --seeded "$T/seeded.json" 2>&1)"
+xr_rc=$?
+echo "$xr_out" >>"$T/loop/log"
+check "run.sh --expert-only: exits 0, walks again and scores the expert" \
+  "$xr_rc $([ -s "$XRS/expert.json" ] && echo json) $([ -s "$XRS/seeded-score-expert.json" ] && echo scored) $(tr '\n' '|' 2>/dev/null <"$T/dev/resets")" \
+  "0 json scored demo pl|"
+check "run.sh --expert-only: the walk, then only the expert's scorer" "$(tr '\n' ' ' <"$T/dev/model-calls")" "turn turn turn expert-report expert-score "
+check "run.sh --expert-only: every file outside the expert's is byte for byte what it was, seeded-score.json included" \
+  "$([ "$(xcks "$XRS")" = "$xr_before" ] && echo same) $([ -s "$XRS/expert.json" ] && echo with-expert)" "same with-expert"
+check "run.sh --expert-only: no new session directory" "$([ "$(ls "$XR/runs")" = "$xr_dirs" ] && echo none)" "none"
 
 # --- the web driver, against a stand-in Node driver and curl ---------------------------------------
 #

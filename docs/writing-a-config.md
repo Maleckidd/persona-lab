@@ -173,11 +173,38 @@ state). `<config>/screens.json` gives them one name:
   adding it to an app's repository is the app owner's decision.
 
 
+## The expert pass (optional)
+
+`--expert` or `EXPERT=1` adds a UX expert's walk after the synthesis
+([how-it-works.md](how-it-works.md#the-expert-pass)). Its settings, all
+optional, in `config.sh` or the environment:
+
+| Variable | Default | What |
+|---|---|---|
+| `EXPERT` | `0` | `1` runs the expert pass in every session; anything else but 0 or 1 stops the session |
+| `EXPERT_STATE` | the first of `STATES` | the state the walk starts in; must be one of `STATES` |
+| `EXPERT_LANG` | the first of `APP_LANGUAGES` | the app's language for the walk; must be one of `APP_LANGUAGES` |
+| `EXPERT_MAX_STEPS` | `80` | its turns; the hypotheses come first, so a session with many losses needs more |
+| `MODEL_EXPERT` | `MODEL_PERSONA` | the model of its turns and its report |
+| `EXPERT_FOCUS` | empty | one more instruction, for a study aimed at one feature |
+
+Pick for `EXPERT_STATE` a state with data in it, when the config has one. In a
+fresh install most screens are empty, and an expert who has to create
+everything first spends its turns on that instead of on the screens the
+personas struggled with. `EXPERT_STATE=demo bash engine/run.sh … --expert-only
+<session-dir>` sets it for one run without touching `config.sh`, as long as
+`config.sh` does not set `EXPERT_STATE` itself or sets it as
+`EXPERT_STATE="${EXPERT_STATE:-fresh}"`: a plain `EXPERT_STATE=fresh` there
+wins over the environment. Its notes, the report and `expert.md` are in
+`SYNTHESIS_LANG`.
+
+
 ## Replacing the engine's prompts
 
 A study of another *kind* can replace the instructions too. A file in
 `<config>/prompts/` wins over the engine's prompt of the same name (`persona.md`,
-`report.md`, `synthesis.md`, `generator.md`, `claims.md`), and `EVIDENCE_SECTIONS` names the
+`report.md`, `synthesis.md`, `generator.md`, `claims.md`, and for the expert pass `expert.md`,
+`expert-report.md` and `seeded-score-expert.md`), and `EVIDENCE_SECTIONS` names the
 report headings whose bullets need a screenshot. `CLAIMS_SECTION` names the
 report heading the claims reader reads to learn what the persona believes it
 achieved (`Jak poszło|How it went` by default); a `report.md` override with

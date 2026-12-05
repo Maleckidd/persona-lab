@@ -110,6 +110,20 @@ load_config() {
   TYPE_SLOW_MIN_CALLS="${TYPE_SLOW_MIN_CALLS:-10}"
   SYNTHESIS_LANG="${SYNTHESIS_LANG:-pl}"
   SYNTHESIS_FOCUS="${SYNTHESIS_FOCUS:-}"
+  # The expert pass (lib/expert.sh), off unless EXPERT=1 or --expert: one walk
+  # after the synthesis by a UX expert, in one of the config's states and
+  # languages (the first by default). Taken from the environment too, so a
+  # session can pick a state with data in it without touching config.sh.
+  EXPERT="${EXPERT:-0}"
+  case "$EXPERT" in 0 | 1) ;; *) die "EXPERT must be 0 or 1, not '$EXPERT'" ;; esac
+  EXPERT_STATE="${EXPERT_STATE:-${STATES%% *}}"
+  case " $STATES " in *" $EXPERT_STATE "*) ;; *) die "EXPERT_STATE must be one of STATES ($STATES), not '$EXPERT_STATE'" ;; esac
+  EXPERT_LANG="${EXPERT_LANG:-${APP_LANGUAGES%% *}}"
+  case " $APP_LANGUAGES " in *" $EXPERT_LANG "*) ;; *) die "EXPERT_LANG must be one of APP_LANGUAGES ($APP_LANGUAGES), not '$EXPERT_LANG'" ;; esac
+  EXPERT_MAX_STEPS="${EXPERT_MAX_STEPS:-80}"
+  case "$EXPERT_MAX_STEPS" in '' | *[!0-9]* | 0 | 0*) die "EXPERT_MAX_STEPS must be a positive integer, not '$EXPERT_MAX_STEPS'" ;; esac
+  MODEL_EXPERT="${MODEL_EXPERT:-$MODEL_PERSONA}"
+  EXPERT_FOCUS="${EXPERT_FOCUS:-}"
   RUNS_DIR="${RUNS_DIR:-$CONFIG_DIR/../runs}"
   HISTORY_DIR="${HISTORY_DIR:-$CONFIG_DIR/../history}"
   mkdir -p "$RUNS_DIR"
@@ -363,7 +377,10 @@ scope_snapshot() {
   fi
   rel="${session#"$APP_REPO"/}"
   mkdir -p "$dir/$rel"
-  rsync -a --exclude '*.mp4' --exclude '*.jsonl' --exclude 'synthesis*' --exclude 'isolation' "$session/" "$dir/$rel/" || return 1
+  # The expert's files stay out too: the synthesis is written from the
+  # personas alone, whenever it is run again.
+  rsync -a --exclude '*.mp4' --exclude '*.jsonl' --exclude 'synthesis*' --exclude 'isolation' \
+    --exclude '/expert/' --exclude '/expert.*' --exclude '/seeded-score-expert*' "$session/" "$dir/$rel/" || return 1
   echo "$dir"
 }
 
