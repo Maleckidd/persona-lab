@@ -184,6 +184,13 @@ test('hints: an SVG icon\'s title, description, style, script and metadata never
   assert.match(text, /^- "Star" @ /m);
 });
 
+test('hints: an icon font\'s ligature word is a picture, not text; the button\'s own words stay', async () => {
+  await fresh(phone);
+  const text = ok(await phone.call({ cmd: 'hints', mode: 'text', persona: true })).lines.join('\n');
+  assert.ok(!text.includes('shopping_cart'), `the icon's ligature word must not be in the hints:\n${text}`);
+  assert.match(text, /^- "Basket 2" @ /m);
+});
+
 test('tap: at the centre of a hint box it hits the button', async () => {
   await fresh(phone);
   const r = await tapText(phone, 'Save note');

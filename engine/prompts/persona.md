@@ -45,12 +45,15 @@ Reply with ONE JSON object and nothing else:
   "expect": "what I expect to happen after my action",
   "do": "what I am doing and why, in my own words, naming what I am aiming at",
   "surprise": "anything surprising, confusing, annoying or pleasing on this screen compared with my previous expectation; empty string if nothing",
+  "friction": false,
   "need": "which of my needs I am working on now",
   "need_no": 1,
   "action": { ... }
 }
 
 `need_no` is the number of that need in your list of needs (1, 2, …), or 0 when you are not working on any of them right now (just looking around).
+
+`friction` is true when something on this screen confused, annoyed, slowed down or blocked you this turn, and false when nothing did; something that only surprised or pleased you is not friction.
 
 `action` is exactly one of:
 {{ACTIONS}}

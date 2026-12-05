@@ -4,7 +4,7 @@
 # verdict, expectation patterns, the evidence rule, the findings ledger, the
 # session comparison, the need funnel and the seeded-defect score (with a
 # stand-in for the CLI), the device profile's save and restore and the Android
-# preflight (with a stand-in for adb), the driver contract (every lib/driver-*.sh defines every
+# preflight, the IME typing and the field read-back (with a stand-in for adb), the driver contract (every lib/driver-*.sh defines every
 # function lib/device.sh lists, PLATFORM picks one, and nothing outside the
 # Android driver talks to adb), the prompts' platform words (the Android
 # prompts byte for byte as they were), the web driver against a stand-in
@@ -40,8 +40,12 @@ RESET_ALLOW_SECONDS=600
 CLOSE_ALLOW_SECONDS=600
 TYPE_CALL_SECONDS=5
 TYPE_SLOW_MIN_CALLS=10
+ANDROID_TYPING=keys
 JUDGE_OUTCOME=1
 MODEL_SCORER=stub
+MODEL_CLAIMS=stub-claims
+MAX_BUDGET_CLAIMS=0.25
+CLAIMS_SECTION="Jak poszło|How it went"
 MAX_BUDGET_SYNTHESIS=1
 MAX_BUDGET_PER_CALL=1
 EVIDENCE_SECTIONS="Problemy|Problems|Życzenia|Wishes"
@@ -98,6 +102,13 @@ check "model answer: a stream-json result is its text, an error result is nothin
 check "model answer: the same for a json result" \
   "$(json_result "$T/ok.json" 2>/dev/null)|$(json_result "$T/err.json" 2>/dev/null)|$(json_result "$T/err.json" 2>&1 >/dev/null | grep -c 'a model call failed')" \
   "the answer||1"
+# A call that was never made (no claims reader without a "how it went" part)
+# costs one 0: jq printed a 0 for the missing file and then failed, and the
+# `|| echo 0` after it added a second line, which add_cost cannot add.
+printf '%s\n' '{"type":"system"}' '{"type":"result","is_error":false,"result":"x","total_cost_usd":0.05}' >"$T/cost.jsonl"
+: >"$T/cost-empty.jsonl"
+check "model cost: a missing or empty transcript is one 0, a result its cost"   "$(result_cost /nonexistent | tr '\n' '|')$(result_cost "$T/cost-empty.jsonl" | tr '\n' '|')$(result_cost "$T/cost.jsonl" | tr '\n' '|')" "0|0|0.05|"
+check "model cost: result_cost /nonexistent is one line, 0" "$(result_cost /nonexistent)" "0"
 
 # --- rig incidents ---------------------------------------------------------------
 
@@ -145,6 +156,15 @@ check "taint: a clean run has none" "$(run_taint "$T/clean")" '[]'
 # eleven lines got the allowance of a sentence.
 check "typing: device calls are words plus line breaks" \
   "$(type_calls "one two") $(type_calls "$(printf '# Dough\n- 400 g flour\n\n- 10 g salt')") $(type_calls "")" "2 13 0"
+# Through the IME (ANDROID_TYPING=ime) a line goes in as one commit of up to
+# 600 characters, and every line break is one Enter: the same count
+# ime_commits makes (checked against it with the Android driver, below).
+TC_PL="$(printf 'Ala ma kota\n\nZażółć gęślą jaźń')"
+TC_LONG="$(printf 'a%.0s' $(seq 1 1300))"
+check "typing: through the IME, a call per line commit and per line break; keys as before" \
+  "$(type_calls "$TC_PL" ime 2>/dev/null) $(type_calls "$TC_PL" keys 2>/dev/null) $(type_calls "$TC_PL" 2>/dev/null)" "4 8 8"
+check "typing: through the IME, a 1300-character line is three commits, nothing is none" \
+  "$(type_calls "$TC_LONG" ime 2>/dev/null) [$(type_calls "" ime 2>/dev/null)] $(type_calls "one two" keys 2>/dev/null)" "3 [0] 2"
 
 {
   row reset 1000 0 120 600
@@ -158,6 +178,32 @@ check "typing: device calls are words plus line breaks" \
 check "taint: typing slower than the rate the rig can keep is its own incident" \
   "$(run_taint "$T/run" | jq -c '[.[] | [.kind, .at, .seconds, (.suspect_steps | join(" "))]]')" \
   '[["slow_typing","shot-002",233,"shot-002"],["stall","shot-004",508,"shot-004 shot-005"]]'
+
+# timing.tsv with the characters typed and the field's read-back (columns 7
+# and 8): a field that does not hold the text is typing_mismatch whatever the
+# pace, and before a stall of the same turn; a read-back that confirmed the
+# text (ok) or found it wrong (mismatch) leaves no room for slow_typing; one
+# that could not tell (unknown, or "-" for none) keeps the old rule.
+{
+  row reset 1000 0 120 600
+  row shot-001 1120 9 283 200 40 300 ok
+  row shot-002 1420 7 233 200 40 300 mismatch
+  row shot-003 1660 6 12 15 3 20 mismatch
+  row shot-004 1700 8 233 200 40 300 unknown
+  row shot-005 1950 8 233 200 40 300 -
+  row shot-006 2200 8 500 200 40 300 mismatch
+  row shot-007 2720 8 1 0 0 0 -
+} >"$T/run/steps/timing.tsv"
+check "taint: a field that does not hold the typed text is typing_mismatch; a confirmed read-back excuses slow typing" \
+  "$(run_taint "$T/run" | jq -c '[.[] | [.kind, .at, .seconds, (.suspect_steps | join(" "))]]' 2>/dev/null)" \
+  '[["typing_mismatch","shot-002",233,"shot-002"],["typing_mismatch","shot-003",12,"shot-003"],["slow_typing","shot-004",233,"shot-004"],["slow_typing","shot-005",233,"shot-005"],["typing_mismatch","shot-006",500,"shot-006"],["stall","shot-006",508,"shot-006 shot-007"]]'
+{
+  row reset 1000 0 120 600
+  row shot-001 1120 9 1 0 0 0 -
+  row shot-002 1130 9 4 5 1 11 ok
+  row close 1150 0 250 600
+} >"$T/run/steps/timing.tsv"
+check "taint: a clean run with the new columns has none" "$(run_taint "$T/run")" '[]'
 
 # The report, the end state and the judge come after the last turn. A host
 # that sleeps there used to leave no trace: two hours, and a clean run.
@@ -225,6 +271,119 @@ check "verdict: a failed pattern on a need the person disclaims" "$(verdict '[{"
 check "verdict: a failed pattern on a need the person believes in" "$(verdict '[{"need":2,"pass":false}]' '{"needs":[{"verdict":"met","claimed":true},{"verdict":"partly","claimed":true}]}' done)" "partly overclaimed"
 check "verdict: nothing was checked" "$(verdict '[]' 'null' done)" "none unknown"
 check "verdict: nothing could be checked" "$(verdict '[]' '{"needs":[{"verdict":"unverifiable"}]}' done)" "unverifiable unknown"
+
+# The same verdict with the claims read from the person's own report
+# (claims_source "report"): claimed is true, false or null (the report says
+# nothing about the need), and it holds in every outcome. A need the report
+# claims that is not there is overclaimed however the run ended; a met need the
+# report disclaims is underclaimed, counted per need; overclaimed wins.
+rv() { outcome_verdict "$1" "$(jq -c '. + {claims_source: "report"}' <<<"$2")" "$3" 2>/dev/null | jq -r '"\(.verified) \(.self_report) \(.needs_underclaimed) \(.claims_source)"' 2>/dev/null; }
+check "verdict from the report: ran out of turns but wrote it is saved, and nothing is there" \
+  "$(rv '[]' '{"needs":[{"verdict":"not_met","claimed":true}]}' limit)" "not_met overclaimed 0 report"
+check "verdict from the report: ran out of turns, silent about the need, nothing there" \
+  "$(rv '[]' '{"needs":[{"verdict":"not_met","claimed":null}]}' limit)" "not_met consistent 0 report"
+check "verdict from the report: gave up, disclaims a need that is met" \
+  "$(rv '[]' '{"needs":[{"verdict":"met","claimed":false},{"verdict":"partly","claimed":null}]}' give_up)" "partly underclaimed 1 report"
+check "verdict from the report: ran out of turns, silent, everything met" \
+  "$(rv '[]' '{"needs":[{"verdict":"met","claimed":null},{"verdict":"met","claimed":null}]}' limit)" "met consistent 0 report"
+check "verdict from the report: overclaimed wins over underclaimed" \
+  "$(rv '[]' '{"needs":[{"verdict":"met","claimed":false},{"verdict":"not_met","claimed":true}]}' give_up)" "partly overclaimed 1 report"
+check "verdict from the report: a failed pattern on a need the report is silent about, out of turns" \
+  "$(rv '[{"need":1,"pass":false}]' '{"needs":[{"verdict":"partly","claimed":null}]}' limit)" "partly consistent 0 report"
+check "verdict from the report: a failed pattern on a need the report claims, after giving up" \
+  "$(rv '[{"need":1,"pass":false}]' '{"needs":[{"verdict":"partly","claimed":true}]}' give_up)" "partly overclaimed 0 report"
+check "verdict from the report: a failed pattern on no need is not believed unless the run is done (give_up)" \
+  "$(rv '[{"pass":false}]' '{"needs":[{"verdict":"met","claimed":true}]}' give_up)" "partly consistent 0 report"
+check "verdict from the report: a failed pattern on no need is believed in a done run" \
+  "$(rv '[{"pass":false}]' '{"needs":[{"verdict":"met","claimed":true}]}' done)" "partly overclaimed 0 report"
+check "verdict from the report: nothing could be checked is unknown" \
+  "$(rv '[]' '{"needs":[{"verdict":"unverifiable","claimed":true}]}' limit)" "unverifiable unknown 0 report"
+check "verdict from the report: done, and a claimed need is not there" \
+  "$(rv '[]' '{"needs":[{"verdict":"not_met","claimed":true},{"verdict":"met","claimed":true}]}' done)" "partly overclaimed 0 report"
+# The judge's claims (no claims_source) keep the old rule, and say so.
+jv() { outcome_verdict "$1" "$2" "$3" 2>/dev/null | jq -r '"\(.verified) \(.self_report) \(.needs_underclaimed) \(.claims_source)"' 2>/dev/null; }
+check "verdict from the judge: out of turns, a claimed need not there is not overclaimed" \
+  "$(jv '[]' '{"needs":[{"verdict":"not_met","claimed":true}]}' limit)" "not_met consistent 0 judge"
+check "verdict from the judge: needs_underclaimed is counted, but does not drive self_report" \
+  "$(jv '[]' '{"needs":[{"verdict":"met","claimed":false},{"verdict":"partly","claimed":true}]}' give_up)" "partly consistent 1 judge"
+check "verdict: no judge answer has no claims source" "$(jv '[]' 'null' done)" "none unknown 0 null"
+
+# --- what the person's own report says they believe -----------------------------------
+#
+# A second, tool-free call reads only the "how it went" part of report.md, the
+# needs and how the run ended, and says per need whether the person believes
+# it worked: true, false or null, with a quote. claims_section finds that part,
+# claims_message builds the call's message, claims_apply merges the reply into
+# the judge's answer (or keeps the judge's claims when the reply is not usable).
+CL="$T/claims"
+mkdir -p "$CL"
+csec() { printf '[%s]' "$(claims_section "$1" 2>/dev/null)"; }
+printf '# Raport: T — przebieg 1\n\n## Jak poszło\nLine A.\nLine B.\n\n## Problemy\n- hidden [shot-001]\n' >"$CL/r1.md"
+printf '## How it went\nEn text.\n' >"$CL/r2.md"
+printf '## jak poszło?\nx\n## Problemy\n' >"$CL/r3.md"
+printf '# Raport\n\n## Problemy\n- a [shot-001]\n' >"$CL/r4.md"
+printf '# Raport\n\n## Jak poszło\n## Problemy\n- a [shot-001]\n' >"$CL/r5.md"
+printf '# Raport\n\n## Problemy\n- a [shot-001]\n\n## Jak poszło\nLast part.\nTo the end.\n' >"$CL/r6.md"
+check "claims section: the body of \"Jak poszło\", trimmed, up to the next heading" "$(csec "$CL/r1.md")" "[Line A.
+Line B.]"
+check "claims section: \"How it went\" is read too" "$(csec "$CL/r2.md")" "[En text.]"
+check "claims section: the heading in any case, with more after it" "$(csec "$CL/r3.md")" "[x]"
+check "claims section: none without the heading, an empty part, or no file" \
+  "$(csec "$CL/r4.md")$(csec "$CL/r5.md")$(csec "$CL/missing.md")" "[][][]"
+check "claims section: the last part of the file runs to its end" "$(csec "$CL/r6.md")" "[Last part.
+To the end.]"
+printf '%s\n' '# Raport: Test — przebieg 1' '' '## Jak poszło' 'I wrote the note. I could not find it again.' '' '## Problemy' '- hidden-marker-9 [shot-001]' >"$CL/msg.md"
+cm="$(claims_message '{"needs":["Write a note","Find it again"]}' "$CL/msg.md" limit 2>/dev/null)"
+check "claims message: the outcome, the numbered needs and the report part, nothing else" "$cm" \
+  '# How the session ended
+
+Outcome: limit. The session stopped at the person'"'"'s turn limit; they did not end it themselves.
+
+# The needs
+
+1. Write a note
+2. Find it again
+
+# What the person wrote: the "how it went" part of their report
+
+<report>
+I wrote the note. I could not find it again.
+</report>
+
+Reply with one JSON object only.'
+check "claims message: the report's other parts never reach it" "$(grep -c 'hidden-marker-9' <<<"$cm")" "0"
+check "claims message: it does not start like the judge's message" "$(if [ -z "$cm" ]; then echo empty; elif [[ "$cm" == "# The person's needs"* ]]; then echo judge; else echo own; fi)" "own"
+cm="$(claims_message '{"needs":["Write a note"]}' "$CL/r4.md" done 2>/dev/null)"
+check "claims message: a report without the part is status 1 and no message" "$? [$cm]" "1 []"
+check "claims outcome line: done, give_up, limit and an error" \
+  "$(for o in done give_up limit error; do claims_outcome_line "$o" 2>/dev/null; done)" \
+  "Outcome: done. The person ended the session themselves, saying they were finished, successfully or not.
+Outcome: give_up. The person gave up and closed the app.
+Outcome: limit. The session stopped at the person's turn limit; they did not end it themselves.
+Outcome: error. The session was cut short by a technical error."
+
+CJ='{"needs":[{"need":"a","verdict":"not_met","claimed":true,"evidence":"e","note":"n"},{"need":"b","verdict":"not_met","claimed":true},{"need":"c","verdict":"unverifiable","claimed":true}]}'
+CR='{"needs":[{"no":1,"claimed":false,"quote":"q1"},{"no":"2","claimed":false,"quote":"q2"},{"no":3,"claimed":null,"quote":""}]}'
+ca() { claims_apply "$CJ" "$1" "$2" 3 2>/dev/null | jq -c '[.claims_source, [.needs[].claimed], [.needs[].claimed_quote], .needs[0].evidence]' 2>/dev/null; }
+check "claims apply: the report's claims replace the judge's, out of turns: false, false, null" \
+  "$(ca "$CR" limit)" '["report",[false,false,null],["q1","q2",""],"e"]'
+check "claims apply: in a done run, a need the report is silent about is claimed" \
+  "$(ca "$CR" done)" '["report",[false,false,true],["q1","q2",""],"e"]'
+check "claims apply: after giving up, silence stays null" \
+  "$(ca "$CR" give_up)" '["report",[false,false,null],["q1","q2",""],"e"]'
+cbad() { claims_apply "$CJ" "$1" done 3 2>/dev/null | jq -r '.claims_source + ":" + ([.needs[].claimed] | tostring) + ":" + ([.needs[] | has("claimed_quote")] | any | tostring)' 2>/dev/null; }
+check "claims apply: an unusable reply keeps the judge's claims, with no quote" \
+  "$(for r in '' 'not json' '{"needs":[]}' '[1]' '{"needs":"x"}' \
+      '{"needs":[{"no":1,"claimed":"yes","quote":"q1"},{"no":2,"claimed":false,"quote":"q2"},{"no":3,"claimed":null,"quote":""}]}' \
+      '{"needs":[{"no":1,"claimed":true,"quote":"  "},{"no":2,"claimed":false,"quote":"q2"},{"no":3,"claimed":null,"quote":""}]}' \
+      '{"needs":[{"no":2,"claimed":false,"quote":"q2"},{"no":1,"claimed":false,"quote":"q1"},{"no":3,"claimed":null,"quote":""}]}' \
+      '{"needs":[{"no":1,"quote":"q1"},{"no":2,"claimed":false,"quote":"q2"},{"no":3,"claimed":null,"quote":""}]}' \
+      '{"needs":[{"no":1,"claimed":false},{"no":2,"claimed":false,"quote":"q2"},{"no":3,"claimed":null,"quote":""}]}'; do
+      printf '%s ' "$(cbad "$r")"; done)" \
+  "$(for i in 1 2 3 4 5 6 7 8 9 10; do printf '%s ' 'judge:[true,true,true]:false'; done)"
+check "claims apply: no judge answer stays null" "$(claims_apply null "$CR" done 3 2>/dev/null)" "null"
+check "claims apply: a judge answer with the wrong number of needs keeps the judge's claims" \
+  "$(claims_apply '{"needs":[{"need":"a","verdict":"met","claimed":true}]}' "$CR" done 3 2>/dev/null | jq -c '[.claims_source, [.needs[].claimed]]' 2>/dev/null)" '["judge",[true]]'
 
 # --- gestures ------------------------------------------------------------------------
 
@@ -368,6 +527,13 @@ fjudge() {
   outcome_verdict '[]' "$(printf '%s\n' "$@" | jq -Rn '{needs: [inputs | split(":") |
     {need: "a need", verdict: .[0], claimed: (.[1] == "true"), evidence: "", note: ""}]}')" "$o" >"$d/outcome.json"
 }
+# freport <run-dir> <outcome> <verdict:claimed>... — the same with the claims read from the report: true, false or null.
+freport() {
+  local d="$1" o="$2"
+  shift 2
+  outcome_verdict '[]' "$(printf '%s\n' "$@" | jq -Rn '{needs: [inputs | split(":") |
+    {need: "a need", verdict: .[0], claimed: (if .[1] == "null" then null else .[1] == "true" end), evidence: "", note: "", claimed_quote: ""}], claims_source: "report"}')" "$o" >"$d/outcome.json"
+}
 # fhints <run-dir> <n> [line]... — steps/shot-<n>.hints.txt; no lines is an empty file.
 fhints() {
   local d="$1" n="$2"
@@ -375,9 +541,28 @@ fhints() {
   mkdir -p "$d/steps"
   if [ $# -gt 0 ]; then printf '%s\n' "$@"; fi >"$d/steps/$(printf 'shot-%03d' "$n").hints.txt"
 }
+# fpatch <run-dir> <n> <json-object> — merges the object into steps/shot-<n>.json.
+fpatch() { local f; f="$1/steps/$(printf 'shot-%03d' "$2").json"; jq -c --argjson p "$3" '. + $p' "$f" >"$f.tmp" && mv "$f.tmp" "$f"; }
+# fpng <file> <w> <h> — a PNG signature and IHDR header, all run_shot_height reads.
+fpng() { perl -e 'print "\x89PNG\r\n\x1a\n", pack("N", 13), "IHDR", pack("NN", @ARGV)' "$2" "$3" >"$1"; }
+# ffr <run-dir> <friction-json|->... — one step per argument (need 1), with that
+# friction ('-' leaves it out); shot-001 is a 540x1200 screenshot. fstep empties
+# the screenshots, so the header is written after it.
+ffr() {
+  local d="$1" n=0 v
+  shift
+  for v in "$@"; do
+    n=$((n + 1))
+    fstep "$d" "$n" 1
+    [ "$v" = - ] || fpatch "$d" "$n" "{\"friction\": $v}"
+  done
+  fpng "$d/shots/shot-001.png" 540 1200
+}
 # fneed <funnel-json> <need-no> <jq-filter> — one need of a run's funnel.json.
 fneed() { jq -c --argjson k "$2" ".needs[\$k - 1] | $3" <<<"$1" 2>/dev/null; }
 LOSS='[.at, .how, .rig, .rig_reason]'
+# The screen the person moved on to, next to where the need was last worked on.
+LEFT='[.at, .left_at, .how]'
 
 # 1. The persona's need_no, as the loop stores it: an integer 0..N, or a
 #    string of digits a model quoted; anything else is null, and the key is
@@ -395,6 +580,98 @@ check "funnel need_no: every other field of the step is left as it was" \
   "$(printf '%s\n' '{"see":"a list","expect":"x","do":"y","surprise":"","need":"the first one","need_no":"1","action":{"type":"tap","x":3,"y":4}}' |
     normalize_need_no 2 2>/dev/null | jq -cS . 2>/dev/null)" \
   '{"action":{"type":"tap","x":3,"y":4},"do":"y","expect":"x","need":"the first one","need_no":1,"see":"a list","surprise":""}'
+
+# 1a. The persona's friction, as the loop stores it: true or false, a quoted
+#     true or false whatever its case and spaces; anything else is null (yes/no
+#     words depend on the language), and the key is always there afterwards.
+fr() { printf '%s\n' "$1" | normalize_friction 2>/dev/null | jq -c '[has("friction"), .friction]' 2>/dev/null | tr '\n' ' '; }
+check "funnel friction: true and false are kept, a quoted true or false (any case, spaces) becomes one" \
+  "$(for v in true false '"true"' '"false"' '"TRUE"' '" False "'; do fr "{\"friction\":$v}"; done)" \
+  "[true,true] [true,false] [true,true] [true,false] [true,true] [true,false] "
+check "funnel friction: yes/no words, numbers, null, empty, arrays, objects and other text are null" \
+  "$(for v in '"yes"' '"no"' '"tak"' 1 0 null '""' '[true]' '{"x":true}' '"true!"'; do fr "{\"friction\":$v}"; done)" \
+  "$(for v in 1 2 3 4 5 6 7 8 9 10; do printf '[true,null] '; done)"
+check "funnel friction: a reply without it gets it, as null" "$(fr '{"see":"x"}')" "[true,null] "
+check "funnel friction: every other field of the step is left as it was" \
+  "$(printf '%s\n' '{"see":"x","friction":"true","need_no":1,"action":{"type":"wait"}}' | normalize_friction 2>/dev/null | jq -cS . 2>/dev/null)" \
+  '{"action":{"type":"wait"},"friction":true,"need_no":1,"see":"x"}'
+
+# 1b. A screen's title, from its saved screen texts: the top-most text in the
+#     top 15% of the screenshot (then the leftmost), passing over the person's
+#     own text (typed earlier, or in its materials) unless nothing else is
+#     there. Own text is compared as a skeleton: Polish letters folded to ASCII,
+#     lower case, anything outside [a-z0-9] dropped.
+st() { jq -nr --argjson l "$1" --argjson o "$2" --argjson h "$3" --argjson c "${4:-[]}" "$FUNNEL_JQ_DEFS"' screen_title($l; $o; $h; $c) // "null"' 2>/dev/null; }
+check "funnel screen title: the top-most text in the band wins" \
+  "$(st '["- \"Save\" @ [400,40 - 500,80]","- \"My notes\" @ [10,20 - 200,60]","- \"Body\" @ [10,300 - 200,340]"]' '[]' 1200)" "My notes"
+check "funnel screen title: at the same height the leftmost wins" \
+  "$(st '["- \"A+\" @ [480,52 - 520,90]","- \"A−\" @ [420,52 - 460,90]"]' '[]' 1200)" "A−"
+check "funnel screen title: the band is the top 15%, strictly (a top edge at 180 of 1200 is out, 179 in)" \
+  "$(st '["- \"In\" @ [10,179 - 200,220]","- \"Edge\" @ [10,100 - 200,140]"]' '[]' 1200) $(st '["- \"Edge\" @ [200,180 - 300,220]","- \"In\" @ [10,179 - 200,220]"]' '[]' 1200)" "Edge In"
+check "funnel screen title: with nothing in the top 15%, the top 30% (a top edge at 360 of 1200 is out)" \
+  "$(st '["- \"Lower\" @ [10,180 - 200,220]"]' '[]' 1200) $(st '["- \"Out\" @ [10,360 - 200,400]"]' '[]' 1200)" "Lower null"
+check "funnel screen title: the bands scale with the screenshot's height" \
+  "$(st '["- \"Low\" @ [10,250 - 200,280]"]' '[]' 800) $(st '["- \"Low\" @ [10,250 - 200,280]"]' '[]' 1200)" "null Low"
+check "funnel screen title: a typed query above the title is passed over" \
+  "$(st '["- \"kapust\" @ [10,40 - 200,80]","- \"All recipes\" @ [10,100 - 200,140]"]' '["kapust"]' 1200)" "All recipes"
+check "funnel screen title: typed text matches with Polish letters folded" \
+  "$(st '["- \"Swieta\" @ [10,40 - 200,80]","- \"Books\" @ [10,120 - 200,150]"]' '["Święta"]' 1200)" "Books"
+check "funnel screen title: typed text matches with other non-ASCII letters dropped" \
+  "$(st '["- \"Crme frache\" @ [10,40 - 200,80]","- \"Books\" @ [10,120 - 200,150]"]' '["crème fraîche"]' 1200)" "Books"
+check "funnel screen title: typed text matches whatever the case" \
+  "$(st '["- \"Raspberries\" @ [10,40 - 200,80]","- \"Shopping\" @ [10,100 - 200,140]"]' '["raspberries"]' 1200)" "Shopping"
+check "funnel screen title: when everything in the band is own text, the top-most is the title anyway" \
+  "$(st '["- \"Saturday dinner\" @ [10,40 - 200,80]","- \"Eggs 6\" @ [10,100 - 200,140]"]' '["Saturday dinner","milk\neggs 6"]' 1200)" "Saturday dinner"
+check "funnel screen title: one line of a typed text is own text" \
+  "$(st '["- \"Eggs 6\" @ [10,40 - 200,80]","- \"Shopping\" @ [10,100 - 200,140]"]' '["milk\neggs 6"]' 1200)" "Shopping"
+check "funnel screen title: a span quoted in the materials is own text, with straight and Polish quotes" \
+  "$(st '["- \"Bake at 180\" @ [10,20 - 200,60]","- \"Holidays\" @ [10,70 - 200,110]","- \"Books\" @ [10,120 - 200,160]"]' \
+    "[\"Your sister's message: \\\"Bake at 180\\\". The book is called „Holidays”.\"]" 1200)" "Books"
+check "funnel screen title: text that only overlaps own text is not passed over" \
+  "$(st '["- \"My notes\" @ [10,40 - 200,80]"]' '["My notes and more"]' 1200)" "My notes"
+check "funnel screen title: the browser's notes and label-only lines are not titles; a label suffix is parsed off" \
+  "$(st '["A browser message box is open (it is not on the screenshot): \"Discard?\".","- (etykieta dostępności: \"Back\") @ [0,10 - 40,50]","- \"Title\" (etykieta dostępności: \"Screen title\") @ [50,30 - 300,70]"]' '[]' 1200)" "Title"
+check "funnel screen title: a quote inside the text is kept" \
+  "$(st '["- \"Say \"hi\"\" @ [10,30 - 200,70]"]' '[]' 1200)" 'Say "hi"'
+check "funnel screen title: a text without a letter is never a title (a dash, a basket count, a price)" \
+  "$(st '["- \"—\" @ [10,30 - 50,70]","- \"0\" @ [60,20 - 70,40]","- \"1.99¤\" @ [80,25 - 120,45]","- \"Next\" @ [10,80 - 50,120]"]' '["—"]' 1200) $(st '["- \"0\" @ [60,20 - 70,40]"]' '[]' 1200)" "Next null"
+check "funnel screen title: the session's header bar is passed over, and the title found under it" \
+  "$(st '["- \"menu\" @ [10,20 - 40,40]","- \"Juice Shop\" @ [60,20 - 200,45]","- \"Your Basket\" @ [900,25 - 1000,45]","- \"All Products\" @ [100,106 - 240,124]"]' '[]' 720 '["menu","juiceshop","yourbasket"]') $(st '["- \"Juice Shop\" @ [60,20 - 200,45]","- \"Login\" @ [500,134 - 580,170]"]' '[]' 720 '["juiceshop"]')" "All Products Login"
+check "funnel screen title: an unknown or zero height is no title" \
+  "$(st '["- \"My notes\" @ [10,40 - 200,80]"]' '[]' null) $(st '["- \"My notes\" @ [10,40 - 200,80]"]' '[]' 0)" "null null"
+check "funnel screen title: no lines is no title" "$(st '[]' '[]' 1200)" "null"
+check "funnel screen title: a sanity check that the defs compile (a title is found at all)" \
+  "$(st '["- \"Home\" @ [10,40 - 200,80]"]' '[]' 1200)" "Home"
+
+# 1c. A run's screenshot height, from the IHDR header of its first readable
+#     shots/shot-NNN.png: the hints' coordinates are in that screenshot's pixels.
+X="$F/png/run-1"
+mkdir -p "$X/shots"
+: >"$X/shots/shot-001.png"
+fpng "$X/shots/shot-002.png" 540 1200
+fpng "$X/shots/shot-003.png" 540 999
+h1="[$(run_shot_height "$X" 2>/dev/null)]"
+fpng "$X/shots/shot-001.png" 1280 2400
+check "funnel shot height: the first readable screenshot's height, an empty one skipped" "$h1 [$(run_shot_height "$X" 2>/dev/null)]" "[1200] [2400]"
+rm -f "$X"/shots/*.png
+printf 'not-really-a-png' >"$X/shots/shot-001.png"
+h1="[$(run_shot_height "$X" 2>/dev/null)]"
+rm -rf "$X/shots"
+check "funnel shot height: nothing for a file that is not a PNG, or no shots directory" "$h1 [$(run_shot_height "$X" 2>/dev/null)]" "[] []"
+
+# 1d. The session's header bar: texts with a letter in the top 30% that are
+#     on at least 60% of all its saved screens (10 at least).
+X="$F/chrome"
+for r in a/run-1 b/run-1; do mkdir -p "$X/$r/shots" "$X/$r/steps"; fpng "$X/$r/shots/shot-001.png" 1280 720; done
+for i in 1 2 3 4 5 6; do
+  printf -- '- "Juice Shop" @ [60,20 - 200,45]\n- "%s" @ [900,19 - 906,33]\n- "Page %s" @ [100,106 - 240,124]\n' "$i" "$i" >"$X/a/run-1/steps/shot-00$i.hints.txt"
+  printf -- '- "Juice Shop" @ [60,20 - 200,45]\n- "Login" @ [500,134 - 580,170]\n- "Footer" @ [10,600 - 90,620]\n' >"$X/b/run-1/steps/shot-00$i.hints.txt"
+done
+printf -- '- "Home" @ [60,20 - 200,45]\n' >"$X/b/run-1/steps/shot-007.hints.txt"
+c1="$(funnel_chrome "$X" 2>/dev/null)"
+rm -f "$X"/*/run-1/steps/shot-00[4-7].hints.txt
+check "funnel chrome: the text on 60% of the screens is the bar (12 of 13); a page title (6), a count and a low text are not; under 10 screens none" \
+  "$c1 $(funnel_chrome "$X" 2>/dev/null)" '["juiceshop"] []'
 
 # The session most of the checks below read, and its runs:
 #   p1/run-1  three needs, two segments of need 1, gives up inside the second
@@ -434,6 +711,58 @@ check "funnel run: a need left for another one is lost where it was left, by a s
 check "funnel run: a need never worked on is not_started, even when the judge calls it claimed" \
   "$(fneed "$fa" 3 "[.verdict, .claimed, .stage, .segments, .steps, .failed_actions, .surprises], (.loss | $LOSS)" | tr '\n' ' ')" \
   '["not_met",true,"not_started",[],0,[],[]] [null,"never_started",false,null] '
+# loss.left_at: the first step file after the need's last segment, whatever its
+# need number; null when the run ended inside the need or it was never worked on.
+check "funnel left_at: the first step after the need's last segment; null when the run ended in it or it never started" \
+  "$(for k in 1 2 3; do fneed "$fa" "$k" ".loss | $LEFT"; done | tr '\n' ' ')" \
+  '["shot-007",null,"gave_up"] ["shot-005","shot-006","switched"] [null,null,"never_started"] '
+FS="$F/solo"
+X="$FS/left-browse/run-1"
+frun "$X" x1 1 give_up "$FNEEDS2"
+fsteps "$X" 1 1 0 2
+fjudge "$X" give_up not_met:false not_met:false
+check "funnel left_at: a browsing step (need_no 0) right after the segment is the screen left to" \
+  "$(fneed "$(run_funnel "$X" 2>/dev/null)" 1 ".loss | $LEFT")" '["shot-002","shot-003","switched"]'
+X="$FS/left-unknown/run-1"
+frun "$X" x1 1 give_up "$FNEEDS2"
+fsteps "$X" 1 1 null 2
+fjudge "$X" give_up not_met:false not_met:false
+check "funnel left_at: an unknown step (need_no null) right after the segment is the screen left to" \
+  "$(fneed "$(run_funnel "$X" 2>/dev/null)" 1 ".loss | $LEFT")" '["shot-002","shot-003","switched"]'
+X="$FS/left-unknown-inside/run-1"
+frun "$X" x1 1 give_up "$FNEEDS2"
+fsteps "$X" 1 null 1 2
+fjudge "$X" give_up not_met:false not_met:false
+check "funnel left_at: an unknown step inside the segment is not leaving it" \
+  "$(fneed "$(run_funnel "$X" 2>/dev/null)" 1 ".loss | $LEFT")" '["shot-003","shot-004","switched"]'
+X="$FS/left-gap/run-1"
+frun "$X" x1 1 give_up "$FNEEDS2"
+fsteps "$X" 1 1 2 2
+rm -f "$X/steps/shot-003.json"
+fhints "$X" 3
+fjudge "$X" give_up not_met:false not_met:false
+check "funnel left_at: a turn with no step file (invalid reply) is skipped" \
+  "$(fneed "$(run_funnel "$X" 2>/dev/null)" 1 ".loss | $LEFT")" '["shot-002","shot-004","switched"]'
+X="$FS/left-last-segment/run-1"
+frun "$X" x1 1 give_up "$FNEEDS2"
+fsteps "$X" 1 2 1 1 2
+fjudge "$X" give_up not_met:false not_met:false
+fx="$(run_funnel "$X" 2>/dev/null)"
+check "funnel left_at: it follows the need's last segment, not the first" \
+  "$(fneed "$fx" 1 ".loss | $LEFT") $(fneed "$fx" 2 ".loss | $LEFT")" '["shot-004","shot-005","switched"] ["shot-005",null,"gave_up"]'
+X="$FS/left-browse-end/run-1"
+frun "$X" x1 1 give_up "$FNEEDS1"
+fsteps "$X" 1 1 1 0
+fjudge "$X" give_up not_met:false
+check "funnel left_at: a trailing browsing step is still inside the need: no left_at" \
+  "$(fneed "$(run_funnel "$X" 2>/dev/null)" 1 ".loss | $LEFT")" '["shot-003",null,"gave_up"]'
+X="$FS/left-believed/run-1"
+frun "$X" x1 1 done "$FNEEDS2"
+fsteps "$X" 1 1 2 2
+fjudge "$X" done not_met:true not_met:false
+fx="$(run_funnel "$X" 2>/dev/null)"
+check "funnel left_at: a believed_done loss has one too; the need the run ended in has none" \
+  "$(fneed "$fx" 1 ".loss | $LEFT") $(fneed "$fx" 2 ".loss | $LEFT")" '["shot-002","shot-003","believed_done"] ["shot-004",null,"gave_up"]'
 
 # 3. A need the person believes done but the app does not have, and one the
 #    app has but the person disbelieves. A step with need_no 0 is browsing.
@@ -510,6 +839,30 @@ fx="$(run_funnel "$X" 2>/dev/null)"
 check "funnel rig: in a run a technical error ended, every loss is rig? by error, not only the one it broke into" \
   "$(fneed "$fx" 1 ".loss | $LOSS") $(fneed "$fx" 2 ".loss | $LOSS") $(fneed "$fx" 3 ".loss | $LOSS")" \
   '["shot-002","switched",true,"error"] ["shot-003","error",true,"error"] [null,"never_started",true,"error"]'
+check "funnel left_at: a run the step limit or an error ended inside the need has none; with a later need the first loss has one" \
+  "$(fneed "$(run_funnel "$RG" 2>/dev/null)" 1 '.loss.left_at') $(fneed "$(run_funnel "$FS/rig-error/run-1" 2>/dev/null)" 1 '.loss.left_at') $(fneed "$fx" 1 '.loss | [.at, .left_at, .how, .rig, .rig_reason]')" \
+  'null null ["shot-002","shot-003","switched",true,"error"]'
+# A stall or slow typing counts when it lies on the loss's screenshot or on the
+# one the person moved on to (left_at), not before or after those two.
+for c in rig-left-stall rig-left-after rig-left-typing; do
+  frun "$FS/$c/run-1" r1 1 limit "$FNEEDS2"
+  fsteps "$FS/$c/run-1" 1 1 2 2
+  fjudge "$FS/$c/run-1" limit not_met:false not_met:false
+done
+frun "$FS/rig-left-stall/run-1" r1 1 limit "$FNEEDS2" '[{"kind":"stall","at":"shot-003","seconds":400,"suspect_steps":["shot-003"]}]'
+fx="$(run_funnel "$FS/rig-left-stall/run-1" 2>/dev/null)"
+check "funnel rig: a stall on left_at makes the loss rig?; a stall inside a segment counts only at the loss" \
+  "$(fneed "$fx" 1 '.loss | [.at, .left_at, .how, .rig, .rig_reason]') $(fneed "$fx" 2 '.loss | [.at, .left_at, .how, .rig, .rig_reason]')" \
+  '["shot-002","shot-003","switched",true,"stall"] ["shot-004",null,"limit",false,null]'
+frun "$FS/rig-left-after/run-1" r1 1 limit "$FNEEDS2" '[{"kind":"stall","at":"shot-004","seconds":400,"suspect_steps":["shot-004"]}]'
+fx="$(run_funnel "$FS/rig-left-after/run-1" 2>/dev/null)"
+check "funnel rig: a suspect step after left_at does not make the loss rig?" \
+  "$(fneed "$fx" 1 '.loss | [.at, .left_at, .how, .rig, .rig_reason]') $(fneed "$fx" 2 '.loss | [.at, .left_at, .how, .rig, .rig_reason]')" \
+  '["shot-002","shot-003","switched",false,null] ["shot-004",null,"limit",true,"stall"]'
+frun "$FS/rig-left-typing/run-1" r1 1 limit "$FNEEDS2" '[{"kind":"slow_typing","at":"shot-003","seconds":233,"suspect_steps":["shot-003"]}]'
+check "funnel rig: slow typing on left_at makes the loss rig? too" \
+  "$(fneed "$(run_funnel "$FS/rig-left-typing/run-1" 2>/dev/null)" 1 '.loss | [.at, .left_at, .how, .rig, .rig_reason]')" \
+  '["shot-002","shot-003","switched",true,"slow_typing"]'
 # An older summary.json without taint: recomputed from timing.tsv, as compare.sh does.
 frun "$FS/rig-fallback/run-1" r1 1 limit "$FNEEDS1" -
 {
@@ -533,6 +886,19 @@ check "funnel rig: slow typing inside a need's segment makes its loss rig?, not 
 frun "$X" r1 1 give_up "$FNEEDS2" '[{"kind":"stall","at":"shot-005","seconds":400,"suspect_steps":["shot-005","shot-006"]}]'
 check "funnel rig: a stall inside a need's segment counts only at the loss" \
   "$(fneed "$(run_funnel "$X" 2>/dev/null)" 1 ".loss | $LOSS")" '["shot-024","gave_up",false,null]'
+# A field that did not hold the typed text (typing_mismatch) is read like slow
+# typing: on the loss's screenshot it is the reason, and anywhere inside a
+# segment of the need it makes that need's loss rig?, not another need's.
+frun "$FS/rig-mismatch/run-1" r1 1 limit "$FNEEDS1" '[{"kind":"typing_mismatch","at":"shot-003","seconds":12,"suspect_steps":["shot-003"]}]'
+fsteps "$FS/rig-mismatch/run-1" 1 1 1
+fjudge "$FS/rig-mismatch/run-1" limit not_met:false
+check "funnel rig: a typing mismatch on the loss's screenshot is the reason" \
+  "$(fneed "$(run_funnel "$FS/rig-mismatch/run-1" 2>/dev/null)" 1 ".loss | $LOSS")" '["shot-003","limit",true,"typing_mismatch"]'
+frun "$X" r1 1 give_up "$FNEEDS2" '[{"kind":"typing_mismatch","at":"shot-005","seconds":12,"suspect_steps":["shot-005"]}]'
+fx="$(run_funnel "$X" 2>/dev/null)"
+check "funnel rig: a typing mismatch inside a need's segment makes its loss rig?, not another need's" \
+  "$(fneed "$fx" 1 ".loss | $LOSS") $(fneed "$fx" 2 ".loss | $LOSS")" \
+  '["shot-024","gave_up",true,"typing_mismatch"] ["shot-014","switched",false,null]'
 
 # 5. A need_no that is missing or wrong is an unknown step: listed, part of no
 #    need, and it does not split a segment. run_funnel validates the raw value
@@ -579,6 +945,9 @@ check "funnel legacy: a need the judge left out is unknown, lost how unknown" \
   "$(fneed "$fl" 3 "[.verdict, .claimed, .stage], (.loss | $LOSS)" | tr '\n' ' ')" '[null,null,"unknown"] [null,"unknown",false,null] '
 check "funnel legacy: segments, steps, failed actions and surprises are unknown (null), not empty" \
   "$(jq -c '[.needs[] | [.segments, .steps, .failed_actions, .surprises]] | unique' <<<"$fl" 2>/dev/null)" '[[null,null,null,null]]'
+check "funnel legacy: no left_at without segments; the loss keeps its other fields" \
+  "$(fneed "$fl" 2 ".loss | $LEFT") $(jq -c '[.needs[].loss.left_at?] | map(select(. != null)) | length' <<<"$fl" 2>/dev/null)" \
+  '[null,null,"believed_done"] 0'
 check "funnel legacy: the flow is unknown when stages are configured, null when not" \
   "$( (FUNNEL_STAGES="$FSTAGES"; run_funnel "$L4" 2>/dev/null) | jq -c .flow 2>/dev/null) $(jq -c .flow <<<"$fl" 2>/dev/null)" '"unknown" null'
 
@@ -669,6 +1038,85 @@ check "funnel flow: screen texts over 1 MiB still give a funnel.json, with its f
   "$([ "$(cat "$X"/steps/shot-*.hints.txt | wc -c)" -gt 1048576 ] && echo big) $( (FUNNEL_STAGES="$FSTAGES"; write_run_funnel "$X") 2>&1 | grep -c WARNING) $(jq -c '[.flow.furthest, .flow.stages[2].at, .needs[0].segments]' "$X/funnel.json" 2>/dev/null)" \
   'big 0 ["saved","shot-030",[{"from":"shot-001","to":"shot-040"}]]'
 
+# 8a. Friction by screen in funnel.json: the steps whose friction is true, each
+#     keyed to its screen's title (or a screens.json name), rig-suspect when a
+#     rig incident made the step suspect or it came right after a typing
+#     incident's suspect step; the steps whose friction is unknown, apart.
+X="$FS/friction/run-1"
+frun "$X" x1 1 give_up "$FNEEDS1" '[{"kind":"slow_typing","at":"shot-003","seconds":233,"suspect_steps":["shot-003"]},{"kind":"stall","at":"shot-006","seconds":400,"suspect_steps":["shot-006"]}]'
+jq '. + {materials: "Your note: \"Buy milk\"."}' "$X/persona.json" >"$X/p" && mv "$X/p" "$X/persona.json"
+fsteps "$X" 1 1 1 1 1 1 1
+fpng "$X/shots/shot-001.png" 540 1200
+fpatch "$X" 1 '{"friction": true, "surprise": "Where is the list?"}'
+fhints "$X" 1 '- "Buy milk" @ [10,20 - 200,60]' '- "My notes" @ [10,70 - 200,110]'
+fpatch "$X" 2 '{"friction": false}'
+fhints "$X" 2 '- "My notes" @ [10,70 - 200,110]'
+fpatch "$X" 3 '{"friction": "true", "do": "Typing   the\ntitle", "surprise": "  ", "action": {"type": "type", "text": "Shopping"}}'
+fhints "$X" 3 '- "Shopping" @ [10,20 - 200,60]' '- "Editor" @ [10,70 - 200,110]'
+fpatch "$X" 4 '{"friction": true}'
+fhints "$X" 4 '- "Shopping" @ [10,20 - 200,60]' '- "Editor" @ [10,70 - 200,110]'
+fpatch "$X" 5 '{"friction": "yes"}'
+fhints "$X" 5 '- "Editor" @ [10,70 - 200,110]'
+fpatch "$X" 6 '{"friction": true}'
+fhints "$X" 6 '- "Notes" @ [10,40 - 200,80]'
+fpatch "$X" 7 '{"friction": true}' # no screen texts saved for it
+fx="$(run_funnel "$X" 2>/dev/null)"
+# shot-001: the materials' quoted span passed over; shot-003 keeps the text it
+# typed itself (its screenshot came before the typing), shot-004 passes it over;
+# a blank surprise falls back to do, whitespace collapsed; rig on the suspect
+# step and on the step after slow typing, not after a stall (shot-007); no
+# screen texts, no title; "yes" is unknown.
+check "funnel friction run: the friction steps with screen, rig reason and quote; the unknown ones apart" \
+  "$(jq -c '.friction | [.unknown_steps, (.steps[] | [.sid, .screen, .rig_reason, .quote])]' <<<"$fx" 2>/dev/null)" \
+  '[["shot-005"],["shot-001","My notes",null,"Where is the list?"],["shot-003","Shopping","slow_typing","Typing the title"],["shot-004","Editor","slow_typing","acting"],["shot-006","Notes","stall","acting"],["shot-007",null,null,"acting"]]'
+check "funnel friction run: a friction step's fields" \
+  "$(jq -c '.friction.steps[0]' <<<"$fx" 2>/dev/null)" \
+  '{"sid":"shot-001","screen":"My notes","label":"My notes","title":"My notes","rig":false,"rig_reason":null,"quote":"Where is the list?"}'
+check "funnel friction run: rig is true exactly where there is a rig reason" \
+  "$(jq -c '[.friction.steps[] | .rig]' <<<"$fx" 2>/dev/null)" '[false,true,true,true,false]'
+check "funnel friction run: screens.json names a title, ignoring case, the first match wins, the title is kept" \
+  "$( (FUNNEL_SCREENS='[{"id":"list","label":"Notes list","pattern":"^my NOTES$"},{"id":"other","label":"Other","pattern":"notes"}]'; run_funnel "$X" 2>/dev/null) |
+    jq -c '[.friction.steps[] | [.screen, .label, .title]] | .[0], .[3]' 2>/dev/null | tr '\n' ' ')" \
+  '["list","Notes list","My notes"] ["other","Other","Notes"] '
+check "funnel friction run: a title no screens.json entry matches keeps its own text" \
+  "$( (FUNNEL_SCREENS='[{"id":"x","label":"X","pattern":"^nothing$"}]'; run_funnel "$X" 2>/dev/null) | jq -c '[.friction.steps[0] | .screen, .label]' 2>/dev/null)" \
+  '["My notes","My notes"]'
+# The materials from the session's personas.json when the run has no persona.json.
+rm -f "$X/persona.json"
+jq -n --argjson n "$FNEEDS1" '{personas: [{id: "x0", needs: ["no"], materials: "\"My notes\""}, {id: "x1", needs: $n, materials: "Your note: \"Buy milk\"."}]}' >"$X/../../personas.json"
+check "funnel friction run: with no persona.json the materials come from the session's personas.json" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '.friction.steps[0].screen' 2>/dev/null)" '"My notes"'
+rm -f "$X/../../personas.json"
+X="$FS/friction-nopng/run-1"
+frun "$X" x1 1 give_up "$FNEEDS1"
+fsteps "$X" 1
+fpatch "$X" 1 '{"friction": true}'
+fhints "$X" 1 '- "My notes" @ [10,40 - 200,80]'
+check "funnel friction run: no readable screenshot, so no height and no title" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '[.friction.steps[0].screen, .friction.unknown_steps]' 2>/dev/null)" '[null,[]]'
+X="$FS/friction-untracked/run-1"
+frun "$X" x1 1 give_up "$FNEEDS1"
+fsteps "$X" 1 1
+check "funnel friction run: no friction in any step file is null (untracked), the key still there" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '[.tracked, has("friction"), .friction]' 2>/dev/null)" '[true,true,null]'
+X="$FS/friction-one/run-1"
+frun "$X" x1 1 give_up "$FNEEDS1"
+fsteps "$X" 1 1
+fpatch "$X" 2 '{"friction": false}'
+check "funnel friction run: one step with the key makes the run tracked; a step without it is unknown" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '.friction' 2>/dev/null)" '{"steps":[],"unknown_steps":["shot-001"]}'
+X="$FS/friction-mismatch/run-1"
+frun "$X" x1 1 give_up "$FNEEDS1" '[{"kind":"typing_mismatch","at":"shot-001","seconds":12,"suspect_steps":["shot-001"]},{"kind":"after_stall","at":"reset","seconds":700,"suspect_steps":["shot-004"]}]'
+ffr "$X" false true true true
+check "funnel friction run: after a typing mismatch the next step is rig?; an after_stall suspect step is too, the step between not" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '[.friction.steps[] | [.sid, .rig, .rig_reason]]' 2>/dev/null)" \
+  '[["shot-002",true,"typing_mismatch"],["shot-003",false,null],["shot-004",true,"after_stall"]]'
+X="$FS/friction-error/run-1"
+frun "$X" x1 1 error "$FNEEDS1"
+ffr "$X" true
+check "funnel friction run: a run a technical error ended does not make its friction rig?" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '[.friction.steps[] | [.rig, .rig_reason]]' 2>/dev/null)" '[[false,null]]'
+
 # 9. funnel_stages_load: the stages file in the config (or FUNNEL_STAGES_FILE).
 #    A bad file ends the session before it starts, naming the bad entry.
 mkdir -p "$F/cfg"
@@ -706,6 +1154,49 @@ check "funnel stages: an empty file, or one of only blanks, is no stages, and sa
 check "funnel stages: with UI_HINTS=none a warning that no screen texts are saved for them" \
   "$( (UI_HINTS=none; fsl '[{"id":"list","pattern":"a"}]' 'jq length <<<"$FUNNEL_STAGES"')) $(grep -c 'WARNING.*UI_HINTS=none' "$F/cfg-err") $( (UI_HINTS=text; fsl '[{"id":"list","pattern":"a"}]' 'jq length <<<"$FUNNEL_STAGES"')) $(grep -c WARNING "$F/cfg-err")" \
   "1 1 1 0"
+check "funnel stages: the messages name the problem, word for word" \
+  "$(for c in '[{"id":"a","pattern":"(("}]' '[{"id":"a","pattern":"x"},{"id":"a","pattern":"y"}]' '{"id":"a"}' '[{"id":"a","label":3,"pattern":"x"}]' '[{"pattern":"x"}]' '[{"id":"a"}]' '[3]'; do
+    fsl "$c" >/dev/null; grep -o 'funnel-stages\.json: .*' "$F/cfg-err" | sed 's/^funnel-stages\.json: //'; done | tr '\n' '|')" \
+  "stage a: the pattern is not a valid regular expression|stage a is listed more than once|it is not a JSON array of stages|stage a: the label is not a string|entry 1 has no id|stage a: no pattern (a non-empty string)|entry 1 is not an object|"
+
+# 9a. funnel_screens_load: the screen names in the config (screens.json, or
+#     FUNNEL_SCREENS_FILE), checked like the stages, into FUNNEL_SCREENS.
+# fsc <screens-file-content|-> [snippet] — funnel_screens_load in a subshell with
+# CONFIG_DIR=$F/cfg ('-': no file), then the snippet; stderr in $F/cfg-err.
+fsc() {
+  rm -f "$F/cfg/screens.json"
+  [ "$1" = - ] || printf '%s\n' "$1" >"$F/cfg/screens.json"
+  (
+    CONFIG_DIR="$F/cfg"
+    unset FUNNEL_SCREENS FUNNEL_SCREENS_FILE
+    funnel_screens_load
+    eval "${2:-echo survived}"
+  ) 2>"$F/cfg-err"
+}
+check "funnel screens: no file is no screens" "$(fsc - 'echo "$? ${FUNNEL_SCREENS-unset}"')" "0 []"
+check "funnel screens: a file is loaded in order, a missing label is the id" \
+  "$(fsc '[{"id":"new_recipe","label":"New recipe","pattern":"^(Nowy przepis|New recipe)$"},{"id":"home","pattern":"^My notes$"}]' 'jq -c "[.[] | [.id, .label, .pattern]]" <<<"${FUNNEL_SCREENS-unset}"')" \
+  '[["new_recipe","New recipe","^(Nowy przepis|New recipe)$"],["home","home","^My notes$"]]'
+printf '%s\n' '[{"id":"other","pattern":"x"}]' >"$F/other-screens.json"
+check "funnel screens: FUNNEL_SCREENS_FILE points elsewhere" \
+  "$( (CONFIG_DIR="$F/cfg"; FUNNEL_SCREENS_FILE="$F/other-screens.json"; rm -f "$F/cfg/screens.json"; funnel_screens_load; jq -c '[.[].id]' <<<"${FUNNEL_SCREENS-unset}") 2>/dev/null)" '["other"]'
+check "funnel screens: FUNNEL_SCREENS_FILE naming a missing file dies" \
+  "[$( (CONFIG_DIR="$F/cfg"; FUNNEL_SCREENS_FILE="$F/no-such-screens.json"; funnel_screens_load; echo survived) 2>/dev/null)]" "[]"
+check "funnel screens: a bad file dies, naming the problem" \
+  "$(for c in '[{"id":"a","pattern":"(("}]' '[{"id":"a","pattern":"x"},{"id":"a","pattern":"y"}]' '{"id":"a"}' '[{"id":"a","label":3,"pattern":"x"}]' '[{"pattern":"x"}]' '[{"id":"a"}]'; do
+    printf '[%s]' "$(fsc "$c")"; grep -o 'screens\.json: .*' "$F/cfg-err" | sed 's/^screens\.json: //'; done | tr '\n' '|')" \
+  "[]screen a: the pattern is not a valid regular expression|[]screen a is listed more than once|[]it is not a JSON array of screens|[]screen a: the label is not a string|[]entry 1 has no id|[]screen a: no pattern (a non-empty string)|"
+check "funnel screens: a file that is not JSON dies, saying so" \
+  "[$(fsc 'not json')] $(grep -c 'screens\.json is not valid JSON' "$F/cfg-err")" "[] 1"
+check "funnel screens: an empty file is no screens, and says so" \
+  "$(fsc '' 'echo "$? ${FUNNEL_SCREENS-unset}"') $(grep -c 'is empty' "$F/cfg-err")" "0 [] 1"
+check "funnel screens: with UI_HINTS=none a warning that friction gets no screen titles" \
+  "$( (UI_HINTS=none; fsc '[{"id":"a","pattern":"a"}]' 'jq length <<<"${FUNNEL_SCREENS-unset}"')) $(grep -c 'WARNING: funnel: UI_HINTS=none saves no screen texts, so friction has no screen titles' "$F/cfg-err") $( (UI_HINTS=text; fsc '[{"id":"a","pattern":"a"}]' 'jq length <<<"${FUNNEL_SCREENS-unset}"')) $(grep -c WARNING "$F/cfg-err")" \
+  "1 1 1 0"
+printf '%s\n' '[{"id":"st","pattern":"b"}]' >"$F/cfg/funnel-stages.json"
+check "funnel screens: the stages file is not read for them, nor screens.json for the stages" \
+  "$(fsc '[{"id":"a","pattern":"a"}]' 'funnel_stages_load; echo "$(jq -c "map(.id)" <<<"${FUNNEL_STAGES-unset}") $(jq -c "map(.id)" <<<"${FUNNEL_SCREENS-unset}")"')" '["st"] ["a"]'
+rm -f "$F/cfg/screens.json" "$F/cfg/funnel-stages.json"
 
 # 10. The session's funnel.md: every run's funnel.json rewritten, then counted.
 frun "$S/p5/run-1" p5 1 skipped "$FNEEDS2"
@@ -723,6 +1214,8 @@ check "funnel session: every run but the skipped one has its funnel.json, an old
   "p1/run-1/funnel.json p1/run-2/funnel.json p2/run-1/funnel.json p3/run-1/funnel.json p4/run-1/funnel.json 1"
 check "funnel session: a run's funnel.json is what run_funnel prints" \
   "$([ -s "$A/funnel.json" ] && [ "$(jq -cS . "$A/funnel.json" 2>/dev/null)" = "$(run_funnel "$A" 2>/dev/null | jq -cS . 2>/dev/null)" ] && echo same)" "same"
+check "funnel session: runs recorded with no friction anywhere have friction null, the key there" \
+  "$(for d in "$A" "$L4"; do jq -c '[has("friction"), .friction]' "$d/funnel.json" 2>/dev/null; done | tr '\n' ' ')" "[true,null] [true,null] "
 FM="$S/funnel.md"
 fmd="$(session_funnel "$S" 2>/dev/null)"
 check "funnel session: session_funnel succeeds and is what write_funnel wrote" "$? $([ -s "$FM" ] && [ "$fmd" = "$(cat "$FM")" ] && echo same)" "0 same"
@@ -732,7 +1225,9 @@ fsec() { awk -v h="## $2" '$0 == h { on = 1; next } /^## / { on = 0 } on' "$1" 2
 fstage() { grep -F "| \`$1\` |" "$FM" 2>/dev/null | head -n 1 | cut -d'|' -f3-5 | tr -d ' '; }
 check "funnel.md: the title names the session" "$(head -n 1 "$FM" 2>/dev/null)" "# Funnel — 20260101-000000"
 check "funnel.md: the sections, in order" \
-  "$(grep '^## ' "$FM" 2>/dev/null | tr '\n' '|')" "## Needs by stage|## Losses|## Rig incidents (rig?)|## Underclaimed needs|"
+  "$(grep '^## ' "$FM" 2>/dev/null | tr '\n' '|')" "## Needs by stage|## Losses|## Rig incidents (rig?)|## Underclaimed needs|## Friction by screen|"
+check "funnel.md: friction by screen is always there; runs that did not record it are counted apart" \
+  "$(fsec "$FM" 'Friction by screen' | grep -c '^Runs that did not record friction (recorded before it was, or without a single valid reply): 5\.$') $(fsec "$FM" 'Friction by screen' | grep -cx 'None\.')" "1 1"
 check "funnel.md: the stage table, all six stages in order" \
   "$(fsec "$FM" 'Needs by stage' | grep '^| ' | sed -n 1p)|$(fsec "$FM" 'Needs by stage' | grep -o '^| `[a-z_]*`' | tr -d '|` ' | tr '\n' ' ')" \
   "| Stage | Personas | Runs | Needs | Verdicts at this stage ||not_started started claimed confirmed unknown skipped "
@@ -747,18 +1242,20 @@ check "funnel.md: losses by how, only those that happened, in their order" \
   "$(fsec "$FM" Losses | grep -E '^\| `?[a-z_]+`? \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' | tr -d '`' | tr '\n' ' ')" \
   "| never_started | 1 | 2 | 3 | | switched | 1 | 1 | 1 | | gave_up | 1 | 1 | 1 | | believed_done | 2 | 2 | 2 | | unknown | 2 | 2 | 2 | "
 check "funnel.md: the loss table's header" \
-  "$(fsec "$FM" Losses | grep -c '^| Persona | Run | Need | How | At | Clip |$')" "1"
+  "$(fsec "$FM" Losses | grep -c '^| Persona | Run | Need | How | At | Next screen | Clip |$')" "1"
 check "funnel.md: one row per loss, by run, in need order" \
   "$(fsec "$FM" Losses | sed -n 's/^| `\(p[0-9]\)` | \([0-9]*\) | \([0-9]*\)\. .*/\1 \2 \3/p' | tr '\n' ',')" \
   "p1 1 1,p1 1 2,p1 1 3,p1 2 1,p1 2 2,p1 2 3,p2 1 2,p4 1 2,p4 1 3,"
 check "funnel.md: a loss row links its screenshot, and has no clip without a video" \
-  "$(fsec "$FM" Losses | grep -cxF "| \`p1\` | 1 | 1. $FN1 | \`gave_up\` | [shot-007](p1/run-1/shots/shot-007.png) | — |")" "1"
+  "$(fsec "$FM" Losses | grep -cxF "| \`p1\` | 1 | 1. $FN1 | \`gave_up\` | [shot-007](p1/run-1/shots/shot-007.png) | — | — |")" "1"
+check "funnel.md: a switched loss links both the screen it was lost on and the one the person moved on to" \
+  "$(fsec "$FM" Losses | grep -cxF "| \`p1\` | 1 | 2. $FN2 | \`switched\` | [shot-005](p1/run-1/shots/shot-005.png) | [shot-006](p1/run-1/shots/shot-006.png) | — |")" "1"
 check "funnel.md: a long need is cut at 60 characters; no screenshot is a dash" \
-  "$(fsec "$FM" Losses | grep -cxF '| `p1` | 1 | 3. Share the note with a friend by e-mail and check that it arr… | `never_started` | — | — |')" "1"
+  "$(fsec "$FM" Losses | grep -cxF '| `p1` | 1 | 3. Share the note with a friend by e-mail and check that it arr… | `never_started` | — | — | — |')" "1"
 check "funnel.md: the clip is the run's video.mp4, else its video.webm" \
-  "$(fsec "$FM" Losses | grep -cxF "| \`p2\` | 1 | 2. $FN2 | \`believed_done\` | [shot-005](p2/run-1/shots/shot-005.png) | [video](p2/run-1/video.mp4) |") $(fsec "$FM" Losses | grep -cxF "| \`p1\` | 2 | 1. $FN1 | \`unknown\` | [shot-002](p1/run-2/shots/shot-002.png) | [video](p1/run-2/video.webm) |")" "1 1"
+  "$(fsec "$FM" Losses | grep -cxF "| \`p2\` | 1 | 2. $FN2 | \`believed_done\` | [shot-005](p2/run-1/shots/shot-005.png) | — | [video](p2/run-1/video.mp4) |") $(fsec "$FM" Losses | grep -cxF "| \`p1\` | 2 | 1. $FN1 | \`unknown\` | [shot-002](p1/run-2/shots/shot-002.png) | — | [video](p1/run-2/video.webm) |")" "1 1"
 check "funnel.md: a rig incident is listed under its own heading, not as the app's loss" \
-  "$(fsec "$FM" 'Rig incidents (rig?)' | grep -F "| \`p3\` | 1 | 1. $FN1 | \`limit\` | [shot-003](p3/run-1/shots/shot-003.png) | " | grep -c 'stall') $(fsec "$FM" 'Rig incidents (rig?)' | grep -c '^| Persona | Run | Need | How | At | Incident |$') $(fsec "$FM" Losses | grep -c 'p3')" "1 1 0"
+  "$(fsec "$FM" 'Rig incidents (rig?)' | grep -F "| \`p3\` | 1 | 1. $FN1 | \`limit\` | [shot-003](p3/run-1/shots/shot-003.png) | " | grep -c 'stall') $(fsec "$FM" 'Rig incidents (rig?)' | grep -c '^| Persona | Run | Need | How | At | Next screen | Incident |$') $(fsec "$FM" Losses | grep -c 'p3')" "1 1 0"
 check "funnel.md: the underclaimed need is listed, and only it" \
   "$(fsec "$FM" 'Underclaimed needs' | grep -c '^- ') $(fsec "$FM" 'Underclaimed needs' | grep '^- ' | grep 'p2' | grep -c "$FN1")" "1 1"
 check "funnel.md: no flow stages section with none configured" "$([ -s "$FM" ] && grep -c '^## Flow stages' "$FM")" "0"
@@ -772,7 +1269,9 @@ check "funnel.md: the flow table counts the runs that recorded screen texts, the
 (SYNTHESIS_LANG=pl; session_funnel "$S") >"$F/funnel-pl.md" 2>/dev/null
 check "funnel.md: in Polish, the headings translated and the stage names kept" \
   "$(grep '^#' "$F/funnel-pl.md" | tr '\n' '|') $(grep -c '^| `not_started` |' "$F/funnel-pl.md")" \
-  "# Lejek — 20260101-000000|## Potrzeby według etapu|## Straty|## Incydenty stanowiska (rig?)|## Potrzeby niedoszacowane (underclaimed)|## Etapy przepływu| 1"
+  "# Lejek — 20260101-000000|## Potrzeby według etapu|## Straty|## Incydenty stanowiska (rig?)|## Potrzeby niedoszacowane (underclaimed)|## Tarcia według ekranu|## Etapy przepływu| 1"
+check "funnel.md: in Polish, the loss and rig tables have the Następny ekran column" \
+  "$(grep -cxF '| Persona | Przebieg | Potrzeba | Jak | Gdzie | Następny ekran | Klip |' "$F/funnel-pl.md") $(grep -cxF '| Persona | Przebieg | Potrzeba | Jak | Gdzie | Następny ekran | Incydent |' "$F/funnel-pl.md")" "1 1"
 X="$F/20260102-000000"
 frun "$X/q1/run-1" q1 1 done "$FNEEDS1"
 fsteps "$X/q1/run-1" 1 1
@@ -790,6 +1289,103 @@ check "funnel.md: a run cut short (no summary.json) is named, not counted" \
   "$(grep -cxF 'Not counted (no summary.json, the run did not finish): `q1/run-2`.' "$X/funnel.md" 2>/dev/null) $(grep -F '| `confirmed` |' "$X/funnel.md" 2>/dev/null | cut -d'|' -f3-5 | tr -d ' ') $([ -e "$X/q1/run-2/funnel.json" ] && echo yes || echo no)" \
   "1 1|1|1 no"
 
+# 10a. Friction by screen in funnel.md: screens ranked by the personas that
+#      had friction there, then runs, then steps; rig-suspect friction in its own
+#      column; one quote per persona and screen, its first friction there that is
+#      not rig-suspect, else its first one.
+#   p1/run-1  Editor, Editor, (false), List
+#   p1/run-2  Editor
+#   p2/run-1  Editor on the slow-typing step (rig?), (false), List, no screen texts
+#   p3/run-1  no friction recorded
+#   p4/run-1  only false
+S5="$F/20260106-000000"
+ED='- "Editor" @ [10,40 - 200,80]'
+LI='- "List" @ [10,40 - 200,80]'
+X="$S5/p1/run-1"
+frun "$X" p1 1 give_up "$FNEEDS1"
+ffr "$X" true true false true
+fhints "$X" 1 "$ED"
+fhints "$X" 2 "$ED"
+fhints "$X" 3 "$ED"
+fhints "$X" 4 "$LI"
+fpatch "$X" 1 '{"surprise": "Where | is the Save button?"}'
+X="$S5/p1/run-2"
+frun "$X" p1 2 give_up "$FNEEDS1"
+ffr "$X" true
+fhints "$X" 1 "$ED"
+X="$S5/p2/run-1"
+frun "$X" p2 1 give_up "$FNEEDS1" '[{"kind":"slow_typing","at":"shot-001","seconds":233,"suspect_steps":["shot-001"]}]'
+ffr "$X" true false true true
+fhints "$X" 1 "$ED"
+fhints "$X" 2 "$ED"
+fhints "$X" 3 "$LI"
+fhints "$X" 4
+fpatch "$X" 1 '{"surprise": "The letters are wrong"}'
+X="$S5/p3/run-1"
+frun "$X" p3 1 give_up "$FNEEDS1"
+ffr "$X" - -
+X="$S5/p4/run-1"
+frun "$X" p4 1 give_up "$FNEEDS1"
+ffr "$X" false false
+write_funnel "$S5" 2>/dev/null
+# ftab <file> <heading> — the section from its count line on, blank lines dropped.
+ftab() { fsec "$1" "$2" | sed -nE '/^(Runs that did not record friction|Przebiegi bez zapisanego tarcia)/,$p' | sed '/^$/d'; }
+check "funnel.md friction: the screens ranked by personas, runs and steps, rig? apart; one quote per persona and screen" \
+  "$(ftab "$S5/funnel.md" 'Friction by screen')" \
+  "Runs that did not record friction (recorded before it was, or without a single valid reply): 1.
+| Screen | Personas | Runs | Steps | rig? |
+|---|---|---|---|---|
+| List | 2 | 2 | 2 | 0 |
+| Editor | 1 | 2 | 3 | 1 |
+| (no screen title) | 1 | 1 | 1 | 0 |
+| Screen | Persona | Run | At | rig? | In the person's words |
+|---|---|---|---|---|---|
+| List | \`p1\` | 1 | [shot-004](p1/run-1/shots/shot-004.png) | — | acting |
+| List | \`p2\` | 1 | [shot-003](p2/run-1/shots/shot-003.png) | — | acting |
+| Editor | \`p1\` | 1 | [shot-001](p1/run-1/shots/shot-001.png) | — | Where \\| is the Save button? |
+| Editor | \`p2\` | 1 | [shot-001](p2/run-1/shots/shot-001.png) | \`slow_typing\` | The letters are wrong |
+| (no screen title) | \`p2\` | 1 | [shot-004](p2/run-1/shots/shot-004.png) | — | acting |"
+check "funnel.md friction: the section says what friction is and how the screens are read" \
+  "$(fsec "$S5/funnel.md" 'Friction by screen' | grep -cxF "Steps where the person said something on the screen confused, annoyed, slowed down or blocked them (\`friction\` in the step's reply), grouped by the screen's title: the top-most text with a letter in the top 15% of the screenshot (the top 30% when there is none), passing over a bar the app shows on nearly every screen of the session, and over text the person typed or was given in their materials unless nothing else is there. Personas first, runs second, no percentages. rig?: friction on a step a rig incident made suspect, or on the step right after a typing incident; counted apart, it is not evidence of an app problem. Something missing (no confirmation after saving) is felt only on the next screen, so read the person's words.")" "1"
+check "funnel.md friction: the section sits after the underclaimed needs" \
+  "$(grep '^## ' "$S5/funnel.md" 2>/dev/null | tr '\n' '|')" "## Needs by stage|## Losses|## Rig incidents (rig?)|## Underclaimed needs|## Friction by screen|"
+(SYNTHESIS_LANG=pl; session_funnel "$S5") >"$F/funnel-friction-pl.md" 2>/dev/null
+check "funnel.md friction: in Polish" \
+  "$(ftab "$F/funnel-friction-pl.md" 'Tarcia według ekranu')" \
+  "Przebiegi bez zapisanego tarcia (nagrane, zanim je zapisywano, albo bez ani jednej poprawnej odpowiedzi): 1.
+| Ekran | Persony | Przebiegi | Kroki | rig? |
+|---|---|---|---|---|
+| List | 2 | 2 | 2 | 0 |
+| Editor | 1 | 2 | 3 | 1 |
+| (bez tytułu ekranu) | 1 | 1 | 1 | 0 |
+| Ekran | Persona | Przebieg | Gdzie | rig? | Słowami persony |
+|---|---|---|---|---|---|
+| List | \`p1\` | 1 | [shot-004](p1/run-1/shots/shot-004.png) | — | acting |
+| List | \`p2\` | 1 | [shot-003](p2/run-1/shots/shot-003.png) | — | acting |
+| Editor | \`p1\` | 1 | [shot-001](p1/run-1/shots/shot-001.png) | — | Where \\| is the Save button? |
+| Editor | \`p2\` | 1 | [shot-001](p2/run-1/shots/shot-001.png) | \`slow_typing\` | The letters are wrong |
+| (bez tytułu ekranu) | \`p2\` | 1 | [shot-004](p2/run-1/shots/shot-004.png) | — | acting |"
+# A mapped screen shows as its label with the id; a long quote is cut at 200.
+X="$S5/p1/run-2"
+fpatch "$X" 1 "$(jq -cn '{surprise: ("x" * 230)}')"
+(FUNNEL_SCREENS='[{"id":"editor","label":"Note editor","pattern":"^editor$"}]'; write_funnel "$S5") 2>/dev/null
+check "funnel.md friction: a screens.json name shows as its label with the id" \
+  "$(fsec "$S5/funnel.md" 'Friction by screen' | grep -cxF '| Note editor (`editor`) | 1 | 2 | 3 | 1 |')" "1"
+# p1's first friction on Editor is run 1's; make run 2's the only one there.
+X="$S5/p1/run-1"
+fpatch "$X" 1 '{"friction": false}'
+fpatch "$X" 2 '{"friction": false}'
+write_funnel "$S5" 2>/dev/null
+check "funnel.md friction: a quote over 200 characters is cut, with an ellipsis" \
+  "$(fsec "$S5/funnel.md" 'Friction by screen' | grep -cxF "| Editor | \`p1\` | 2 | [shot-001](p1/run-2/shots/shot-001.png) | — | $(printf 'x%.0s' $(seq 1 200))… |")" "1"
+X="$F/20260107-000000"
+frun "$X/q1/run-1" q1 1 give_up "$FNEEDS1"
+ffr "$X/q1/run-1" false
+write_funnel "$X" 2>/dev/null
+(SYNTHESIS_LANG=pl; session_funnel "$X") >"$F/funnel-friction-none-pl.md" 2>/dev/null
+check "funnel.md friction: no friction anywhere says so, with no count line when every run recorded it" \
+  "$(fsec "$X/funnel.md" 'Friction by screen' | grep -cx 'None\.') $(fsec "$F/funnel-friction-none-pl.md" 'Tarcia według ekranu' | grep -cx 'Brak\.') $(fsec "$X/funnel.md" 'Friction by screen' | grep -c '^Runs that did not record')" "1 1 0"
+
 # A run that ran out of turns (or broke off) declared nothing, and the judge
 # then calls every need claimed by default. That is not the person's belief:
 # the funnel takes claimed as null there, so no need of it is claimed or lost
@@ -802,6 +1398,8 @@ fx="$(run_funnel "$X/p1/run-1" 2>/dev/null)"
 check "funnel limit: the judge's default claims are ignored: started and switched, started and limit, never started" \
   "$(for k in 1 2 3; do fneed "$fx" "$k" "[.stage, .verdict, .claimed, .flags], (.loss | $LOSS)"; done | tr '\n' ' ')" \
   '["started","not_met",null,[]] ["shot-012","switched",false,null] ["started","not_met",null,[]] ["shot-018","limit",false,null] ["not_started","unverifiable",null,[]] [null,"never_started",false,null] '
+check "funnel left_at: a run the step limit ended: the need it switched away from has left_at, the one it ended in none" \
+  "$(fneed "$fx" 1 ".loss | $LEFT") $(fneed "$fx" 2 ".loss | $LEFT")" '["shot-012","shot-013","switched"] ["shot-018",null,"limit"]'
 write_funnel "$X" 2>/dev/null
 check "funnel limit: funnel.md has no believed_done loss for it" \
   "$(fsec "$X/funnel.md" Losses | grep -c 'believed_done') $(fsec "$X/funnel.md" Losses | grep -cE '^\| `(switched|limit|never_started)` \| 1 \| 1 \| 1 \|$')" "0 3"
@@ -823,6 +1421,45 @@ fjudge "$X" limit not_met:true met:true
 check "funnel error and limit: no need is claimed; a run before the funnel falls to unknown unless met" \
   "$(jq -c '[.needs[] | [.stage, .claimed, .loss.how, .loss.rig_reason]]' <<<"$fx" 2>/dev/null) $(run_funnel "$X" 2>/dev/null | jq -c '[.needs[] | [.stage, .claimed, .loss.how]]' 2>/dev/null)" \
   '[["started",null,"error","error"],["not_started",null,"never_started","error"]] [["unknown",null,"unknown"],["confirmed",null,null]]'
+
+# With the claims read from the person's own report, a limit or error run's
+# claims stand: "I saved it" written after running out of turns is claimed,
+# and a need not there is lost believed_done. Silence stays null. Runs whose
+# claims are the judge's (or older runs, with no claims_source) keep the
+# workaround above.
+X="$FS/claims-limit/run-1"
+frun "$X" x1 1 limit "$FNEEDS3"
+fsteps "$X" 1 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2 2 2
+freport "$X" limit not_met:true not_met:null unverifiable:null
+fx="$(run_funnel "$X" 2>/dev/null)"
+check "funnel claims from the report: out of turns, a claimed need is lost believed_done, the silent ones are not" \
+  "$(for k in 1 2 3; do fneed "$fx" "$k" "[.stage, .verdict, .claimed, .flags], (.loss | $LOSS)"; done | tr '\n' ' ')" \
+  '["claimed","not_met",true,[]] ["shot-012","believed_done",false,null] ["started","not_met",null,[]] ["shot-018","limit",false,null] ["not_started","unverifiable",null,[]] [null,"never_started",false,null] '
+X="$FS/claims-limit-met/run-1"
+frun "$X" x1 1 limit "$FNEEDS1"
+fsteps "$X" 1 1
+freport "$X" limit met:false
+check "funnel claims from the report: out of turns, a met need the report disclaims is underclaimed" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '.needs[0] | [.stage, .claimed, .flags, .loss]' 2>/dev/null)" '["confirmed",false,["underclaimed"],null]'
+X="$FS/claims-error/run-1"
+frun "$X" x1 1 error "$FNEEDS2"
+fsteps "$X" 1 1
+freport "$X" error not_met:true partly:null
+check "funnel claims from the report: an error run's claims stand too" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '[.needs[] | [.stage, .claimed, .loss.how, .loss.rig_reason]]' 2>/dev/null)" \
+  '[["claimed",true,"believed_done","error"],["not_started",null,"never_started","error"]]'
+X="$FS/claims-legacy/run-1"
+frun "$X" x1 1 limit "$FNEEDS1"
+fsteps "$X" 1 1
+jq -n '{verified: "not_met", self_report: "consistent", needs: [{need: "a", verdict: "not_met", claimed: true}]}' >"$X/outcome.json"
+check "funnel claims: an outcome.json with no claims_source is the judge's, so out of turns its claim is ignored" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '[.needs[] | [.stage, .claimed, .loss.how]]' 2>/dev/null)" '[["started",null,"limit"]]'
+X="$FS/claims-nojudge/run-1"
+frun "$X" x1 1 limit "$FNEEDS1"
+fsteps "$X" 1 1
+outcome_verdict '[]' null limit >"$X/outcome.json"
+check "funnel claims: no judge answer (claims_source null) is not judged, and claims nothing" \
+  "$(run_funnel "$X" 2>/dev/null | jq -c '[.judged, (.needs[] | [.stage, .claimed, .loss.how])]' 2>/dev/null)" '[false,["started",null,"limit"]]'
 
 # write_run_funnel never fails the run: a run it cannot read (here its
 # summary.json) is a warning, and no funnel.json is left behind half written.
@@ -944,7 +1581,16 @@ check "history: the raw-data link follows RUNS_DIR" \
 # window, a hidden keyboard; input and app commands are only logged. For the
 # preflight checks it lists one connected device (FAKE_SERIAL, emulator-5554
 # by default), a 1080x2400 screen, the app as installed (ADB_FAIL=pm: not
-# installed) and its versionName; an install is only logged.
+# installed) and its versionName; an install is only logged. For typing it
+# keeps the system keyboard in a file (ime): ime set writes it, settings get
+# reads it, dumpsys input_method shows it as mCurImeId (FAKE_IME_OLDFIELD=1:
+# mCurMethodId, as before API 37, and no mBoundToMethod; FAKE_IME_NOBIND=1:
+# the adb keyboard is never selected; FAKE_IME_UNBOUND=1: selected but never
+# bound to the field; FAKE_IME_BIND_AFTER=n: bound after n dumps). ADBKeyBoard is installed unless FAKE_NO_IME=1; its broadcasts are
+# only logged. A UI dump reads ui.xml when there is one. ADB_FAIL also takes
+# ime (every ime set fails), ime_back (only a switch away from the adb
+# keyboard fails), ime_enable, ime_enable_once (only the first enable fails),
+# broadcast and dump (uiautomator answers "null root node").
 # shellcheck source=lib/device.sh
 source "$DIR/lib/device.sh"
 mkdir -p "$T/bin" "$T/dev"
@@ -957,17 +1603,52 @@ echo "$*" >>"$D/calls"
 case "$*" in
   "shell wm size") echo "Physical size: 1080x2400" ;;
   "install -r "*) ;;
+  "shell pm path com.android.adbkeyboard") [ -z "${FAKE_NO_IME:-}" ] || exit 1; echo "package:/x/adbkeyboard.apk" ;;
   "shell pm path "*) [ "${ADB_FAIL:-}" != pm ] || exit 1; echo "package:/x/base.apk" ;;
+  "shell settings get secure default_input_method") cat "$D/ime" ;;
+  "shell ime set "*)
+    [ "${ADB_FAIL:-}" != ime ] || exit 1
+    [ "${ADB_FAIL:-}" != ime_back ] || [ "${!#}" = com.android.adbkeyboard/.AdbIME ] || exit 1
+    echo "${!#}" >"$D/ime"
+    echo "Input method ${!#} selected for user #0" ;;
+  "shell ime enable "*)
+    [ "${ADB_FAIL:-}" != ime_enable ] || exit 1
+    if [ "${ADB_FAIL:-}" = ime_enable_once ] && [ ! -e "$D/ime-enable-failed" ]; then
+      : >"$D/ime-enable-failed"
+      echo "Unknown input method ${!#} cannot be enabled for user #0" >&2
+      exit 255
+    fi
+    echo "Input method ${!#}: now enabled for user #0" ;;
+  "shell am broadcast -a ADB_INPUT_B64 --es msg "*) [ "${ADB_FAIL:-}" != broadcast ] || exit 1; echo "Broadcast completed: result=0" ;;
   "shell dumpsys package "*) printf '    versionName=1.3.1\r\n    versionName=0.9\n' ;;
   "shell settings get system font_scale") cat "$D/font" ;;
   "shell settings put system font_scale "*) [ "${ADB_FAIL:-}" != font ] || exit 1; echo "${!#}" >"$D/font" ;;
   "shell cmd uimode night") echo "Night mode: $(cat "$D/night")" ;;
   "shell cmd uimode night "*) [ "${ADB_FAIL:-}" != night ] || exit 1; echo "${!#}" >"$D/night" ;;
   "exec-out screencap -p") printf 'not-really-a-png' ;;
-  "shell uiautomator dump "*) echo "UI hierchary dumped to: ${!#}" ;;
-  "exec-out cat "*) echo '<hierarchy><node text="Save" resource-id="com.example:id/secret_save" bounds="[100,200][300,260]" /></hierarchy>' ;;
+  "shell uiautomator dump "*)
+    if [ "${ADB_FAIL:-}" = dump ]; then echo "ERROR: null root node returned by UiTestAutomationBridge."; exit 0; fi
+    echo "UI hierchary dumped to: ${!#}" ;;
+  "exec-out cat "*)
+    if [ -s "$D/ui.xml" ]; then cat "$D/ui.xml"; else
+      echo '<hierarchy><node text="Save" resource-id="com.example:id/secret_save" bounds="[100,200][300,260]" /></hierarchy>'
+    fi ;;
   "shell dumpsys window") echo "  mCurrentFocus=Window{1 u0 com.example.fake/.Main}" ;;
-  "shell dumpsys input_method") echo "  mInputShown=false" ;;
+  "shell dumpsys input_method")
+    ime="$(cat "$D/ime" 2>/dev/null)"
+    [ -z "${FAKE_IME_NOBIND:-}" ] || ime=com.example.kbd/.Latin
+    if [ -n "${FAKE_IME_OLDFIELD:-}" ]; then echo "  mCurMethodId=$ime"; else echo "  mCurImeId=$ime"; fi
+    # Bound only from the FAKE_IME_BIND_AFTER+1-th dump on (FAKE_IME_UNBOUND=1:
+    # never); FAKE_IME_OLDFIELD devices do not report the binding at all.
+    if [ -z "${FAKE_IME_OLDFIELD:-}" ]; then
+      n=$(($(cat "$D/dumps" 2>/dev/null || echo 0) + 1)); echo "$n" >"$D/dumps"
+      if [ -n "${FAKE_IME_UNBOUND:-}" ] || [ "$n" -le "${FAKE_IME_BIND_AFTER:-0}" ]; then
+        echo "  mBoundToMethod=false"
+      else
+        echo "  mBoundToMethod=true"
+      fi
+    fi
+    echo "  mInputShown=false" ;;
   "shell input "* | "shell am force-stop "* | "shell monkey "*) ;;
   *) echo "UNKNOWN $*" >>"$D/calls"; exit 1 ;;
 esac
@@ -976,7 +1657,13 @@ chmod +x "$T/bin/adb"
 ANDROID_SERIAL=emulator-5554
 export FAKE_DEVICE="$T/dev"
 on_device() { printf '%s %s %s' "$(cat "$T/dev/font")" "$(cat "$T/dev/night")" "$(cat "$(device_profile_file)" 2>/dev/null | tr '\t' '/')"; }
-dev_set() { echo "$1" >"$T/dev/font"; echo "$2" >"$T/dev/night"; : >"$T/dev/calls"; }
+dev_set() {
+  echo "$1" >"$T/dev/font"
+  echo "$2" >"$T/dev/night"
+  : >"$T/dev/calls"
+  echo com.example.kbd/.Latin >"$T/dev/ime"
+  rm -f "$T/dev/ui.xml" "$T/dev/ime-enable-failed" "$T/dev/dumps"
+}
 
 dev_set 1.0 no
 PATH="$T/bin:$PATH" device_profile_apply 1.3 true
@@ -1112,7 +1799,7 @@ lc_web() {
 lc_load() {
   (
     unset PLATFORM APP_NAME APP_URL SHOT_WIDTH WEB_VIEWPORT WEB_ALLOWED_ORIGINS WEB_HEADED \
-      WEB_TYPE_DELAY_MS WEB_START_TIMEOUT APP_VERSION_CMD
+      WEB_TYPE_DELAY_MS WEB_START_TIMEOUT APP_VERSION_CMD ANDROID_TYPING
     load_config "$T/lc/$1"
     eval "$2"
   ) 2>"$T/lc/err"
@@ -1147,6 +1834,27 @@ words='"$BASH" -c '"'"'printf "%s|%s" "$T_APP_KIND" "$T_BACK_NOTE"'"'"
 check "load_config: the platform's words are exported, for Android and for web" \
   "$(lc_load android "$words") / $(lc_load web "$words")" \
   "mobile app|(the phone's system Back) / web app|(the browser's Back)"
+check "load_config: the claims reader's defaults" \
+  "$(unset MODEL_CLAIMS MAX_BUDGET_CLAIMS CLAIMS_SECTION; lc_load android 'printf "%s|" "${MODEL_CLAIMS-unset}" "${MAX_BUDGET_CLAIMS-unset}" "${CLAIMS_SECTION-unset}"')" \
+  "haiku|0.25|Jak poszło|How it went|"
+
+# ANDROID_TYPING: keys (the default) or ime on Android, from config.sh or the
+# environment; anything else dies; on web it means nothing and is keys.
+for c in android-ime android-typo; do
+  mkdir -p "$T/lc/$c"
+  echo 'A notes app.' >"$T/lc/$c/brief.md"
+  printf '%s\n' 'APP_ID=com.example.fake' "APP_REPO=\"$T/lc\"" >"$T/lc/$c/config.sh"
+done
+echo 'ANDROID_TYPING=ime' >>"$T/lc/android-ime/config.sh"
+echo 'ANDROID_TYPING=adb' >>"$T/lc/android-typo/config.sh"
+lc_web web-ime 'ANDROID_TYPING=ime'
+check "load_config: ANDROID_TYPING is keys by default, ime when config.sh says so" \
+  "$(lc_load android 'printf %s "${ANDROID_TYPING-unset}"') $(lc_load android-ime 'printf %s "${ANDROID_TYPING-unset}"')" "keys ime"
+check "load_config: ANDROID_TYPING from the environment counts, as ANDROID_SERIAL does" \
+  "$( (unset PLATFORM; export ANDROID_TYPING=ime; load_config "$T/lc/android"; printf %s "$ANDROID_TYPING") 2>/dev/null)" "ime"
+check "load_config: an ANDROID_TYPING that is neither keys nor ime dies, and says which" \
+  "[$(lc_load android-typo 'echo survived')] $(grep -c "ANDROID_TYPING must be keys or ime, not 'adb'" "$T/lc/err")" "[] 1"
+check "load_config: on web ANDROID_TYPING is keys" "$(lc_load web-ime 'printf %s "${ANDROID_TYPING-unset}"')" "keys"
 
 # --- the prompts' platform words ---------------------------------------------------------------------
 #
@@ -1155,7 +1863,15 @@ check "load_config: the platform's words are exported, for Android and for web" 
 # templates gave before the web driver came: the cksums below are those of
 # generator.md, judge.md and persona_actions '{}' at commit 64d608b. persona.md
 # and synthesis.md changed on purpose with the funnel (need_no in the answer
-# format; funnel.md and step 10 in the synthesis), and nothing else in them.
+# format; funnel.md and step 10 in the synthesis, then loss.left_at in two
+# lines of the synthesis: line 11 and step 10), and nothing else in them.
+# claims.md is new with the claims read from the report: no platform words, no
+# keys; judge.md is unchanged by it.
+# synthesis.md changed again on purpose with the IME typing: typing_mismatch in
+# step 7 (line 21, in place).
+# persona.md and synthesis.md changed on purpose with the friction map: friction
+# in the answer format and its definition (three lines after the need_no
+# paragraph's position, none changed), and one sentence in step 10.
 prompt_dummies() {
   export T_PERSONA='- **name**: Ola, 30' T_BRIEF='A notes app. Write a note, find it again.' \
     T_STATE='You have just installed the app.' T_DOSSIER='(dossier)' T_ACTIONS='- {"type": "done", "reason": "..."}' \
@@ -1168,7 +1884,7 @@ prompt_dummies() {
 # rendered <config-name> <prompt-name> | rendered <config-name> actions <persona-json>
 rendered() {
   (
-    unset PLATFORM SHOT_WIDTH WEB_VIEWPORT
+    unset PLATFORM SHOT_WIDTH WEB_VIEWPORT ANDROID_TYPING
     ANDROID_SERIAL=emulator-5554
     load_config "$T/lc/$1" >/dev/null 2>&1 || exit 1
     prompt_dummies
@@ -1176,11 +1892,30 @@ rendered() {
   )
 }
 sum_of() { cksum | awk '{ print $1, $2 }'; }
-for p in "persona 2740843327 3595" "generator 1036968619 3304" "judge 1691676542 2949" "synthesis 2729064412 8732"; do
+for p in "persona 2171897197 3813" "generator 1036968619 3304" "judge 1691676542 2949" "synthesis 2399308247 9787" "claims 3058346759 2199"; do
   read -r pname psum psize <<<"$p"
   check "prompts: $pname.md rendered for Android is byte for byte what it was" "$(rendered android "$pname" | sum_of)" "$psum $psize"
 done
+cr="$(rendered android claims 2>/dev/null)"
+check "prompts: claims.md has no key left, and renders" "$(grep -c '{{' <<<"$cr") $([ -n "$cr" ] && echo rendered)" "0 rendered"
 check "prompts: the Android action list is byte for byte what it was" "$(rendered android actions '{}' | sum_of)" "3046185557 627"
+
+# ANDROID_TYPING=ime changes the keyboard line of the persona (27) and of the
+# judge (14), and nothing else in any prompt; keys renders as above.
+for pname in persona judge generator synthesis; do
+  rendered android "$pname" >"$T/lc/keys-$pname.md"
+  rendered android-ime "$pname" >"$T/lc/ime-$pname.md"
+done
+check "prompts: with ANDROID_TYPING=ime the persona is told every character is typed" \
+  "$(sed -n 27p "$T/lc/ime-persona.md")" "- Typing goes through a test keyboard that types every character as given, diacritics included."
+check "prompts: with ANDROID_TYPING=ime the judge is told every character is typed" \
+  "$(sed -n 14p "$T/lc/ime-judge.md")" "- The test rig types every character as given, diacritics included."
+check "prompts: with ANDROID_TYPING=ime the persona and judge differ from keys only in that line" \
+  "$([ -s "$T/lc/ime-persona.md" ] && [ "$(sed 27d "$T/lc/ime-persona.md" | sum_of)" = "$(sed 27d "$T/lc/keys-persona.md" | sum_of)" ] && echo same) $([ -s "$T/lc/ime-judge.md" ] && [ "$(sed 14d "$T/lc/ime-judge.md" | sum_of)" = "$(sed 14d "$T/lc/keys-judge.md" | sum_of)" ] && echo same)" "same same"
+check "prompts: with ANDROID_TYPING=ime the generator and the synthesis are as with keys" \
+  "$(cmp -s "$T/lc/ime-generator.md" "$T/lc/keys-generator.md" && echo same) $(cmp -s "$T/lc/ime-synthesis.md" "$T/lc/keys-synthesis.md" && echo same)" "same same"
+check "prompts: with ANDROID_TYPING=ime the action list is the same, and no ASCII-keyboard rule is left" \
+  "$(rendered android-ime actions '{}' | sum_of) $(cat "$T"/lc/ime-*.md | grep -cF 'diacritics (ą')" "3046185557 627 0"
 
 for pname in persona generator judge synthesis; do
   rendered web "$pname" >"$T/lc/phone-$pname.md"
@@ -1246,7 +1981,7 @@ check "prompts: on web, avoided gestures are still not offered" \
 on_fake() {
   export PATH="$T/bin:$PATH"
   APP_ID=com.example.fake SHOT_WIDTH=540 ANDROID_SERIAL=emulator-5554
-  unset APK ADB_FAIL FAKE_SERIAL
+  unset APK ADB_FAIL FAKE_SERIAL ANDROID_TYPING FAKE_NO_IME FAKE_IME_NOBIND FAKE_IME_OLDFIELD
 }
 check "preflight: device_check reads the screen size and the screenshot scale" \
   "$( (on_fake; device_check; echo "$DEV_W $DEV_H $SCALE $SHOT_HEIGHT") 2>/dev/null)" "1080 2400 2.000000 1200"
@@ -1312,13 +2047,278 @@ check "driver contract: no adb and no ANDROID_SERIAL outside the Android driver"
     grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' |
     grep -vE '^lib/common\.sh:[0-9]+:.*ANDROID_SERIAL')" ""
 
+# --- typing on Android, against the stand-in adb ---------------------------------------------------
+#
+# ANDROID_TYPING=ime types through ADBKeyBoard: the system keyboard is switched
+# to it only around a type action (and back after it, on exit, and at the next
+# session), each line goes in as one base64 commit of up to 600 characters,
+# and every line break is an Enter key event. In both modes the focused field
+# is read back from the UI dump after typing; a field that does not hold the
+# sent text is a rig incident (typing_mismatch), "cannot tell" is none.
+ADB_IME=com.android.adbkeyboard/.AdbIME
+OWN_IME=com.example.kbd/.Latin
+IME_FILE="$RUNS_DIR/.device-ime-emulator-5554"
+ime_where() { printf '%s %s' "$(cat "$T/dev/ime")" "$([ -e "$IME_FILE" ] && echo "kept:$(head -n 1 "$IME_FILE")" || echo gone)"; }
+
+# ime_commits <text> — "B64 <base64>" per commit, "ENTER" per line break.
+ic() { ime_commits "$1" 2>/dev/null | tr '\n' '|'; }
+check "ime commits: a commit per line, an Enter per line break, an empty line is only its Enter" \
+  "$(ic "$TC_PL")" 'B64 QWxhIG1hIGtvdGE=|ENTER|ENTER|B64 WmHFvMOzxYLEhyBnxJnFm2zEhSBqYcW6xYQ=|'
+check "ime commits: accents go in as UTF-8" "$(ic 'Crème fraîche')" 'B64 Q3LDqG1lIGZyYcOuY2hl|'
+check "ime commits: CR-LF is one line break" "$(ic $'a\r\nb')" 'B64 YQ==|ENTER|B64 Yg==|'
+check "ime commits: a trailing line break is its Enter; no text, no commit" "$(ic $'x\n')[$(ic '')]" 'B64 eA==|ENTER|[]'
+check "ime commits: a 1300-character line is three commits of at most 600 characters" \
+  "$(ime_commits "$TC_LONG" 2>/dev/null | awk '{ printf "%s:%d ", $1, length($2) }')" "B64:800 B64:800 B64:136 "
+Z601="$(perl -CS -e 'print "\x{17C}" x 601')"
+check "ime commits: 601 four-letter-wide characters split at a character, not inside one" \
+  "$(ime_commits "$Z601" 2>/dev/null | perl -MMIME::Base64 -MEncode -ne '/^B64 (\S+)$/ and print length(decode("UTF-8", decode_base64($1), 1)), " "')" "600 1 "
+check "ime commits: the commits put back together are the text" \
+  "$(ime_commits "$Z601" 2>/dev/null | perl -MMIME::Base64 -ne '/^B64 (\S+)$/ and print decode_base64($1)')" "$Z601"
+check "ime commits: as many device calls as type_calls counts for them" \
+  "$(ime_commits "$TC_PL" 2>/dev/null | grep -c .) $(type_calls "$TC_PL" ime 2>/dev/null) $(ime_commits "$TC_LONG" 2>/dev/null | grep -c .) $(type_calls "$TC_LONG" ime 2>/dev/null)" "4 4 3 3"
+
+# ime_text <text> — what the IME sends: CR-LF and CR become LF, control
+# characters (tab and backspace too) and DEL are dropped, nothing is added.
+check "ime text: line breaks normalised, control characters dropped" "[$(ime_text $'a\tb\x08c\r\nd' 2>/dev/null)]" "[$(printf 'abc\nd')]"
+check "ime text: a lone CR is a line break, DEL is dropped, accents stay" "[$(ime_text $'Zaż\ró\x7Fł' 2>/dev/null)]" "[$(printf 'Zaż\nół')]"
+check "ime text: no newline is added" "$(ime_text 'ab' 2>/dev/null | wc -c | tr -d ' ')" "2"
+
+# typed_check_xml <sent> < dump — "<verdict><TAB><field, escaped>": the last
+# focused EditText's text, whitespace runs as one space, holds the sent text
+# (ok) or not (mismatch); unknown when it cannot tell.
+# fxml <text-attr> [extra-attrs] — a UI dump as uiautomator writes it, with one
+# focused EditText (password="false" unless the extras say otherwise).
+fxml() {
+  local extra="${2:-}"
+  case "$extra" in *password=*) ;; *) extra="$extra password=\"false\"" ;; esac
+  printf '%s\n' "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\"><node index=\"0\" text=\"\" resource-id=\"\" class=\"android.widget.FrameLayout\" package=\"com.example.fake\" content-desc=\"\" focusable=\"false\" focused=\"false\" password=\"false\" bounds=\"[0,0][1080,2400]\"><node index=\"0\" text=\"$1\" resource-id=\"\" class=\"android.widget.EditText\" package=\"com.example.fake\" content-desc=\"\" focusable=\"true\" focused=\"true\" $extra bounds=\"[40,300][1040,420]\" /></node></hierarchy>"
+}
+tcx() { fxml "$2" "${3:-}" | typed_check_xml "$1" 2>/dev/null; }
+check "read-back: the field holds the text" "$(tcx Farsz Farsz)" "ok${TAB}Farsz"
+check "read-back: a letter missing" "$(tcx Farsz Fars)" "mismatch${TAB}Fars"
+check "read-back: the text inside what the field held before, or with the cursor not at the end" \
+  "$(tcx Farsz 'Ciasto: Farsz grzybowy')" "ok${TAB}Ciasto: Farsz grzybowy"
+check "read-back: line breaks come back as &#10;, and are written escaped" \
+  "$(tcx $'Krok 1\nKrok 2' 'Krok 1&#10;Krok 2')" "ok${TAB}"'Krok 1\nKrok 2'
+check "read-back: whitespace runs compare as one space" "$(tcx 'a b' 'a &#10; b')" "ok${TAB}"'a \n b'
+check "read-back: &amp; and &quot; are decoded" "$(tcx 'Sól & pieprz "x"' 'Sól &amp; pieprz &quot;x&quot;')" "ok${TAB}Sól & pieprz \"x\""
+check "read-back: &apos;, &lt; and &gt; are decoded" "$(tcx "it's <b>" 'it&apos;s &lt;b&gt;')" "ok${TAB}it's <b>"
+check "read-back: numeric references, decimal and hex, are decoded" "$(tcx 'Zażółć' 'Za&#380;&#xF3;&#x142;&#263;')" "ok${TAB}Zażółć"
+check "read-back: &amp; is decoded last, so &amp;lt; is the text &lt;" "$(tcx '&lt;' '&amp;lt;')" "ok${TAB}&lt;"
+check "read-back: case matters (capitals after a line break were one corruption seen)" "$(tcx Farsz farsz)" "mismatch${TAB}farsz"
+check "read-back: lost accents are a mismatch" "$(tcx 'Crème fraîche' 'Crme frache')" "mismatch${TAB}Crme frache"
+check "read-back: accents kept are ok" "$(tcx 'Crème fraîche' 'Crème fraîche')" "ok${TAB}Crème fraîche"
+check "read-back: a no-break space in the field counts as a space" "$(tcx '200 ml' '200&#160;ml' | cut -f1)" "ok"
+check "read-back: a backslash, a tab and a carriage return are written escaped" \
+  "$(tcx 'a\b c d' 'a\b&#9;c&#13;d')" "ok${TAB}"'a\\b\tc\rd'
+check "read-back: one line and the field shows something else (its hint, with no hint attribute)" \
+  "$(tcx Bigos 'Nazwa przepisu')" "mismatch${TAB}Nazwa przepisu"
+check "read-back: several lines, the last one in the field (an Enter that submitted or moved on): unknown" \
+  "$(tcx $'mleko\njajka' jajka)" "unknown${TAB}jajka"
+check "read-back: several lines ending in a line break, the field empty: unknown" "$(tcx $'mleko\n' '')" "unknown${TAB}"
+check "read-back: several lines, and not even the last one is in the field: mismatch" "$(tcx $'mleko\njajka' jajk)" "mismatch${TAB}jajk"
+check "read-back: nothing but spaces sent: unknown" "$(tcx '   ' Farsz | cut -f1)" "unknown"
+# API 37: an EditText carries hint="…", and an empty one reports its hint as its text.
+check "read-back: a text equal to the field's hint is an empty field" \
+  "$(tcx Bigos 'Nazwa przepisu' 'hint="Nazwa przepisu"')" "mismatch${TAB}"
+check "read-back: several lines into a field showing only its hint: unknown, empty" \
+  "$(tcx $'mleko\n' 'Nazwa przepisu' 'hint="Nazwa przepisu"')" "unknown${TAB}"
+check "read-back: a text that differs from the hint is kept" \
+  "$(tcx Bigos Bigos 'hint="Nazwa przepisu"') $(tcx Bigos Bigo 'hint="Nazwa przepisu"')" "ok${TAB}Bigos mismatch${TAB}Bigo"
+check "read-back: an empty text with an empty hint is an empty field" "$(tcx Bigos '' 'hint=""')" "mismatch${TAB}"
+# uiautomator quotes an attribute with ' when its value holds a ".
+check "read-back: a single-quoted text attribute" \
+  "$(printf '%s\n' "<hierarchy><node index=\"0\" text='Sól &amp; \"x\"' resource-id=\"\" class=\"android.widget.EditText\" focused=\"true\" password=\"false\" bounds=\"[40,300][1040,420]\" /></hierarchy>" |
+    typed_check_xml 'Sól & "x"' 2>/dev/null)" "ok${TAB}Sól & \"x\""
+check "read-back: no focused node: unknown" \
+  "$(fxml Farsz | sed 's/focused="true"/focused="false"/' | typed_check_xml Farsz 2>/dev/null) [$(printf '' | typed_check_xml Farsz 2>/dev/null)]" "unknown${TAB} [unknown${TAB}]"
+check "read-back: a focused node that is not a text field: unknown" \
+  "$(fxml Farsz | sed 's/android.widget.EditText/android.widget.Button/' | typed_check_xml Farsz 2>/dev/null)" "unknown${TAB}"
+check "read-back: a class that ends in EditText is a text field" \
+  "$(fxml Farsz | sed 's/android.widget.EditText/com.facebook.react.views.textinput.ReactEditText/' | typed_check_xml Farsz 2>/dev/null)" "ok${TAB}Farsz"
+check "read-back: a password field is unknown, and its text is not recorded" "$(tcx hunter2 '•••••••' 'password="true"')" "unknown${TAB}"
+check "read-back: the last focused EditText decides, an unfocused one holding the text does not" \
+  "$(printf '%s\n' '<hierarchy><node text="Farsz" class="android.widget.EditText" focused="false" password="false" bounds="[0,0][9,9]" /><node text="Fars" class="android.widget.EditText" focused="true" password="false" bounds="[0,10][9,19]" /></hierarchy>' | typed_check_xml Farsz 2>/dev/null) $(printf '%s\n' '<hierarchy><node text="Fars" class="android.widget.EditText" focused="true" password="false" bounds="[0,0][9,9]" /><node text="Farsz" class="android.widget.EditText" focused="true" password="false" bounds="[0,10][9,19]" /></hierarchy>' | typed_check_xml Farsz 2>/dev/null)" \
+  "mismatch${TAB}Fars ok${TAB}Farsz"
+
+# perform_action on the stand-in, as the loop calls it.
+# ty <action-json> [VAR=value]... — with sleep a no-op and the read-back in
+# $T/dev/typed.txt; prints the description, "|" and the exit code. stderr goes
+# to $T/ty-err.
+ty() {
+  rm -f "$T/dev/typed.txt"
+  (
+    on_fake
+    for kv in "${@:2}"; do export "$kv"; done
+    sleep() { :; }
+    out="$(TYPED_CHECK_FILE="$T/dev/typed.txt" perform_action "$1")"
+    printf '%s|%s' "$out" "$?"
+  ) 2>"$T/ty-err"
+}
+tycalls() { grep -E '^shell (settings get secure|ime set|am broadcast|input |uiautomator dump)' "$T/dev/calls" | tr '\n' '|'; }
+typed() { tr '\n' '|' 2>/dev/null <"$T/dev/typed.txt"; }
+RIG_NOTE=' — pole nie pokazuje dokładnie wpisanego tekstu; to mogła być usterka stanowiska testowego, nie aplikacji [rig]'
+
+# 1. keys, the default: as before, plus the read-back.
+dev_set 1.0 no
+out="$(ty '{"type":"type","text":"Zażółć gęślą jaźń"}')"
+check "android typing, keys: the description and the exit code are as before" \
+  "$out" "wpisano tekst (klawiatura testowa: bez polskich znaków): Zazolc gesla jazn|0"
+check "android typing, keys: a word per input call, no keyboard switch and no broadcast" \
+  "$(grep '^shell input ' "$T/dev/calls" | tr '\n' '|') $(grep -cE 'ime |am broadcast|default_input_method' "$T/dev/calls")" \
+  "shell input text 'Zazolc'|shell input text '%sgesla'|shell input text '%sjazn'| 0"
+check "android typing, keys: the read-back is written; with no text field on the screen it is unknown" \
+  "$(typed)" "unknown|method${TAB}keys|sent${TAB}Zazolc gesla jazn|field${TAB}|"
+dev_set 1.0 no
+fxml 'Zazolc gesla jazn' >"$T/dev/ui.xml"
+check "android typing, keys: a field that holds the ASCII text is ok, with no note" \
+  "$(ty '{"type":"type","text":"Zażółć gęślą jaźń"}') $(head -n 1 "$T/dev/typed.txt" 2>/dev/null)" \
+  "wpisano tekst (klawiatura testowa: bez polskich znaków): Zazolc gesla jazn|0 ok"
+dev_set 1.0 no
+fxml 'Zazolc ges' >"$T/dev/ui.xml"
+check "android typing, keys: a field missing letters is a mismatch, read twice, and the persona is told it may be the rig" \
+  "$(ty '{"type":"type","text":"Zażółć gęślą jaźń"}') $(head -n 1 "$T/dev/typed.txt" 2>/dev/null) $(grep -c '^shell uiautomator dump' "$T/dev/calls")" \
+  "wpisano tekst (klawiatura testowa: bez polskich znaków): Zazolc gesla jazn$RIG_NOTE|0 mismatch 2"
+
+# 2. ime, the text arrives whole.
+dev_set 1.0 no
+fxml 'Ala ma kota&#10;&#10;Zażółć gęślą jaźń' >"$T/dev/ui.xml"
+out="$(ty "$(jq -cn --arg t "$TC_PL" '{type: "type", text: $t}')" ANDROID_TYPING=ime)"
+check "android typing, ime: the description has every character" "$out" "wpisano tekst: $TC_PL|0"
+check "android typing, ime: switch, a commit per line and an Enter per break, switch back, then read the field" \
+  "$(tycalls)" \
+  "shell settings get secure default_input_method|shell ime set $ADB_IME|shell am broadcast -a ADB_INPUT_B64 --es msg QWxhIG1hIGtvdGE=|shell input keyevent KEYCODE_ENTER|shell input keyevent KEYCODE_ENTER|shell am broadcast -a ADB_INPUT_B64 --es msg WmHFvMOzxYLEhyBnxJnFm2zEhSBqYcW6xYQ=|shell ime set $OWN_IME|shell settings get secure default_input_method|shell uiautomator dump /sdcard/persona-lab-ui.xml|"
+check "android typing, ime: the device's own keyboard is back, and no state is left" "$(ime_where)" "$OWN_IME gone"
+check "android typing, ime: the read-back, escaped, and no input text call" \
+  "$(typed) $(grep -c '^shell input text' "$T/dev/calls")" \
+  "ok|method${TAB}ime|sent${TAB}"'Ala ma kota\n\nZażółć gęślą jaźń'"|field${TAB}"'Ala ma kota\n\nZażółć gęślą jaźń'"| 0"
+# Before API 37 dumpsys input_method names the bound keyboard mCurMethodId.
+dev_set 1.0 no
+fxml 'Zażółć gęślą jaźń' >"$T/dev/ui.xml"
+check "android typing, ime: a device that prints mCurMethodId= types too" \
+  "$(ty '{"type":"type","text":"Zażółć gęślą jaźń"}' ANDROID_TYPING=ime FAKE_IME_OLDFIELD=1) $(head -n 1 "$T/dev/typed.txt" 2>/dev/null) $(grep -c '^shell am broadcast' "$T/dev/calls") $(ime_where)" \
+  "wpisano tekst: Zażółć gęślą jaźń|0 ok 1 $OWN_IME gone"
+
+# A keyboard selected but not yet bound to the field drops a commit: wait for
+# the binding before the first one.
+dev_set 1.0 no
+rm -f "$T/dev/dumps"
+fxml 'Farsz' >"$T/dev/ui.xml"
+check "android typing, ime: the commit waits until the keyboard is bound, not only selected" \
+  "$(ty '{"type":"type","text":"Farsz"}' ANDROID_TYPING=ime FAKE_IME_BIND_AFTER=2) $(head -n 1 "$T/dev/typed.txt" 2>/dev/null) $(grep -c '^shell dumpsys input_method' "$T/dev/calls") $(ime_where)" \
+  "wpisano tekst: Farsz|0 ok 3 $OWN_IME gone"
+dev_set 1.0 no
+check "android typing, ime: a keyboard that is selected but never bound types nothing" \
+  "$(ty '{"type":"type","text":"Farsz"}' ANDROID_TYPING=ime FAKE_IME_UNBOUND=1) $(grep -c '^shell am broadcast' "$T/dev/calls") $(ime_where)" \
+  "nie udało się wpisać tekstu: klawiatura testowa nie włączyła się [rig]|1 0 $OWN_IME gone"
+rm -f "$T/dev/dumps"
+
+# 3. ime, the field does not hold it: a second read decides.
+dev_set 1.0 no
+fxml 'Crme frache' >"$T/dev/ui.xml"
+check "android typing, ime: a field without the accents is a mismatch, read twice, with the rig note" \
+  "$(ty '{"type":"type","text":"Crème fraîche"}' ANDROID_TYPING=ime) $(head -n 1 "$T/dev/typed.txt" 2>/dev/null) $(grep -c '^shell uiautomator dump' "$T/dev/calls")" \
+  "wpisano tekst: Crème fraîche$RIG_NOTE|0 mismatch 2"
+check "android typing, ime: the mismatch's file holds what was sent and what the field showed" \
+  "$(typed)" "mismatch|method${TAB}ime|sent${TAB}Crème fraîche|field${TAB}Crme frache|"
+
+# 4. ime, a broadcast fails half-way: stop, switch back, no read-back.
+dev_set 1.0 no
+fxml 'Crème fraîche' >"$T/dev/ui.xml"
+check "android typing, ime: a failed broadcast is a mismatch with the rig note, and no read-back" \
+  "$(ty '{"type":"type","text":"Crème fraîche"}' ANDROID_TYPING=ime ADB_FAIL=broadcast) $(head -n 1 "$T/dev/typed.txt" 2>/dev/null) $(grep -c '^shell uiautomator dump' "$T/dev/calls")" \
+  "wpisano tekst: Crème fraîche$RIG_NOTE|0 mismatch 0"
+check "android typing, ime: after a failed broadcast the keyboard is switched back" \
+  "$(tycalls | tr '|' '\n' | tail -n 2 | tr '\n' '|') $(ime_where)" \
+  "shell ime set $OWN_IME|shell settings get secure default_input_method| $OWN_IME gone"
+
+# 5. The adb keyboard never binds: nothing is typed.
+dev_set 1.0 no
+check "android typing, ime: a keyboard that does not come up types nothing, says so, exit 1" \
+  "$(ty '{"type":"type","text":"Farsz"}' ANDROID_TYPING=ime FAKE_IME_NOBIND=1) $(grep -c '^shell am broadcast' "$T/dev/calls") $(head -n 1 "$T/dev/typed.txt" 2>/dev/null) $(ime_where)" \
+  "nie udało się wpisać tekstu: klawiatura testowa nie włączyła się [rig]|1 0 mismatch $OWN_IME gone"
+dev_set 1.0 no
+check "android typing, ime: a keyboard switch that fails types nothing either" \
+  "$(ty '{"type":"type","text":"Farsz"}' ANDROID_TYPING=ime ADB_FAIL=ime) $(grep -c '^shell am broadcast' "$T/dev/calls") $(cat "$T/dev/ime")" \
+  "nie udało się wpisać tekstu: klawiatura testowa nie włączyła się [rig]|1 0 $OWN_IME"
+rm -f "$IME_FILE"
+
+# 6. The switch back fails: the file keeps the device's own, retried after the run.
+dev_set 1.0 no
+fxml 'Farsz' >"$T/dev/ui.xml"
+out="$(ty '{"type":"type","text":"Farsz"}' ANDROID_TYPING=ime ADB_FAIL=ime_back)"
+check "android typing, ime: a failed switch back keeps the device's own keyboard in the file, and warns" \
+  "$out $(ime_where) $(grep -c "WARNING: could not switch the keyboard back to $OWN_IME — retried after the run" "$T/ty-err")" \
+  "wpisano tekst: Farsz|0 $ADB_IME kept:$OWN_IME 1"
+# The state that leaves, set here too so the restore is checked on its own.
+echo "$ADB_IME" >"$T/dev/ime"
+echo "$OWN_IME" >"$IME_FILE"
+PATH="$T/bin:$PATH" device_profile_restore 2>/dev/null
+check "android typing, ime: the restore after the run switches it back and removes the file" "$? $(ime_where)" "0 $OWN_IME gone"
+rm -f "$IME_FILE"
+
+# 7. TERM in the middle of typing: the exit trap switches the keyboard back.
+dev_set 1.0 no
+rm -f "$T/dev/after-term" "$T/dev/ime-during"
+PATH="$T/bin:$PATH" RUNS_DIR="$RUNS_DIR" ANDROID_SERIAL="$ANDROID_SERIAL" "$BASH" -c '
+  source "$1/lib/common.sh"
+  source "$1/lib/device.sh"
+  sleep() { :; }
+  device_exit_traps
+  ANDROID_TYPING=ime
+  ime_on
+  cat "$FAKE_DEVICE/ime" >"$FAKE_DEVICE/ime-during"
+  kill -TERM $$
+  echo carried-on >"$FAKE_DEVICE/after-term"' _ "$DIR" 2>/dev/null
+check "android typing, ime: TERM while the adb keyboard is on ends the session and switches it back on exit" \
+  "$? $(cat "$T/dev/ime-during" 2>/dev/null) $(ime_where)|$(cat "$T/dev/after-term" 2>/dev/null)" "143 $ADB_IME $OWN_IME gone|"
+
+# 8. A session killed with -9 while typing: the next preflight switches back.
+dev_set 1.0 no
+echo "$ADB_IME" >"$T/dev/ime"
+echo "$OWN_IME" >"$IME_FILE"
+(on_fake; device_profile_recover) 2>"$T/pre-err"
+check "android typing, ime: a keyboard left switched is switched back at the next session" "$? $(ime_where)" "0 $OWN_IME gone"
+check "android typing, ime: and that is announced" \
+  "$(sed 's/^\[persona-lab [0-9:]*\] //' "$T/pre-err")" \
+  "WARNING: an earlier session ended while typing through ADBKeyBoard — switching the keyboard back to $OWN_IME"
+
+# 9. The dump fails: cannot tell, no note.
+dev_set 1.0 no
+check "android typing, ime: a failed UI dump is unknown, with no note" \
+  "$(ty '{"type":"type","text":"Farsz"}' ANDROID_TYPING=ime ADB_FAIL=dump) $(head -n 1 "$T/dev/typed.txt" 2>/dev/null)" \
+  "wpisano tekst: Farsz|0 unknown"
+
+# 10. The preflight: ADBKeyBoard installed and enabled when ime is asked for.
+dev_set 1.0 no
+drv_out="$( (on_fake; ANDROID_TYPING=ime; export FAKE_NO_IME=1; sleep() { :; }; device_check; echo carried-on) 2>"$T/pre-err")"
+check "preflight: ANDROID_TYPING=ime without ADBKeyBoard dies, and says how to go on" \
+  "$? [$drv_out] $(grep -c 'ANDROID_TYPING=ime needs ADBKeyBoard (com.android.adbkeyboard) on emulator-5554' "$T/pre-err")" "1 [] 1"
+dev_set 1.0 no
+(on_fake; ANDROID_TYPING=ime; sleep() { :; }; device_check) >/dev/null 2>&1
+check "preflight: with ADBKeyBoard installed, device_check enables it" \
+  "$? $(grep -c '^shell pm path com.android.adbkeyboard$' "$T/dev/calls") $(grep -c "^shell ime enable $ADB_IME\$" "$T/dev/calls")" "0 1 1"
+dev_set 1.0 no
+(on_fake; ANDROID_TYPING=ime; export ADB_FAIL=ime_enable_once; sleep() { :; }; device_check) >/dev/null 2>&1
+check "preflight: an enable that fails right after the install is tried again" \
+  "$? $(grep -c "^shell ime enable $ADB_IME\$" "$T/dev/calls")" "0 2"
+dev_set 1.0 no
+drv_out="$( (on_fake; ANDROID_TYPING=ime; export ADB_FAIL=ime_enable; sleep() { :; }; device_check; echo carried-on) 2>"$T/pre-err")"
+check "preflight: an enable that keeps failing dies" \
+  "$? [$drv_out] $(grep -c 'could not enable ADBKeyBoard on emulator-5554' "$T/pre-err")" "1 [] 1"
+dev_set 1.0 no
+(on_fake; device_check) >/dev/null 2>&1
+check "preflight: with keys, device_check asks nothing about keyboards" "$? $(tr '\n' '|' <"$T/dev/calls")" "0 shell wm size|"
+dev_set 1.0 no
+
 # --- the run loop, end to end, with no device and no model -----------------------------------------
 #
 # run_persona as run.sh calls it, with every external replaced at a seam that
 # already exists: adb and sips on PATH (above), the CLI as CLAUDE_BIN, the
 # config's hooks as shell functions, and sleep as a no-op so it takes seconds.
-# The stand-in CLI answers a turn from a queue of scripted replies, the report
-# and the judge from a file each, and logs which kind of call it got.
+# The stand-in CLI answers a turn from a queue of scripted replies, the report,
+# the judge and the claims reader from a file each, logs which kind of call it
+# got, and keeps everything each kind of call was given (input-<kind>).
 
 cat >"$T/bin/sips" <<'EOF'
 #!/bin/bash
@@ -1339,9 +2339,13 @@ case "$text" in
     reply="$(head -n 1 "$D/turns")"
     tail -n +2 "$D/turns" >"$D/turns.tmp" && mv "$D/turns.tmp" "$D/turns"
     ;;
+  "# How the session ended"*) kind=claims; reply="$(cat "$D/claims" 2>/dev/null)" ;;
   *) kind=report; reply="$(cat "$D/report")" ;;
 esac
 echo "$kind" >>"$D/model-calls"
+# Everything the call was given: its message (as text) and every argument,
+# the system prompt included.
+{ printf '%s\n' "$text"; printf '%s\n' "$@"; } >>"$D/input-$kind"
 jq -cn --arg r "$reply" '{type: "result", total_cost_usd: 0.01, result: $r}'
 EOF
 chmod +x "$T/stub-loop-claude"
@@ -1374,7 +2378,7 @@ loop_reset() {
   dev_set 1.0 no
   : >"$T/dev/reads"
   : >"$T/dev/model-calls"
-  rm -f "$T/dev"/turn-*.txt
+  rm -f "$T/dev"/turn-*.txt "$T/dev"/input-*
   printf '%s\n' "$@" >"$T/dev/turns"
 }
 turn() { # turn <action-json> — one persona reply
@@ -1382,10 +2386,14 @@ turn() { # turn <action-json> — one persona reply
 }
 calls_matching() { grep -c -- "$1" "$T/dev/calls" | tr -d ' '; }
 
-# 1. A normal run: three turns, the persona declares done, the judge agrees.
-printf '%s\n' '# Raport' '' '## Problems' '- The Save button is small [shot-001]' '- Nothing to show for this one' >"$T/dev/report"
+# 1. A normal run: three turns, the persona declares done, the judge agrees,
+#    and the report says it worked. Each marker is in one part of the report
+#    only: the claims reader gets the "how it went" part, the judge none of it.
+printf '%s\n' '# Raport' '' '## Jak poszło' 'I wrote the note and saved it. zebra-marker-42' '' '## Problems' '- The Save button is small [shot-001]' '- Nothing to show for this one' '' '## Uwagi końcowe' 'okapi-marker-17' >"$T/dev/report"
+echo '{"needs": [{"no": 1, "claimed": true, "quote": "I wrote the note and saved it."}]}' >"$T/dev/claims"
 echo '{"needs": [{"need": "Write a note saying hello world", "verdict": "met", "claimed": true, "evidence": "hello world", "note": "it is there"}]}' >"$T/dev/judge"
-loop_reset "$(turn '{"type": "tap", "x": 100, "y": 200}')" \
+# The first reply has a quoted friction, the others none.
+loop_reset "$(turn '{"type": "tap", "x": 100, "y": 200}' | jq -c '. + {friction: "TRUE"}')" \
   "$(turn '{"type": "type", "text": "hello world"}')" \
   "$(turn '{"type": "done", "reason": "saved it"}')"
 P1='{"id": "p1", "name": "Ola, 30", "language": "en", "start_state": "fresh", "needs": ["Write a note saying hello world"], "patience": {"max_steps": 6}, "device": {"font_scale": 1.3, "dark_mode": true}}'
@@ -1395,7 +2403,27 @@ check "loop: a normal run returns 0" "$rc" "0"
 check "loop: a tap is sent to the device in device pixels (x2)" "$(calls_matching '^shell input tap 200 400$')" "1"
 check "loop: typing goes one word per device call" \
   "$(calls_matching "^shell input text 'hello'$") $(calls_matching "^shell input text '%sworld'$")" "1 1"
-check "loop: the model calls are three turns, the report, the judge" "$(tr '\n' ' ' <"$T/dev/model-calls")" "turn turn turn report judge "
+check "loop: the model calls are three turns, the report, the judge, the claims reader" "$(tr '\n' ' ' <"$T/dev/model-calls")" "turn turn turn report judge claims "
+# The judge is never given the report: no line of it is in the judge's message
+# or its system prompt. The claims reader gets the "how it went" part (the
+# positive control) and no other part.
+rlines=0
+rfound=0
+while IFS= read -r line; do
+  rlines=$((rlines + 1))
+  ! grep -qF -- "$line" "$T/dev/input-judge" 2>/dev/null || rfound=$((rfound + 1))
+done < <(grep -vE '^#|^[[:space:]]*$' "$R/report.raw.md" 2>/dev/null)
+check "loop: the report's lines were there to look for, and the judge's input was logged" \
+  "$rlines $([ -s "$T/dev/input-judge" ] && echo logged)" "4 logged"
+check "loop: no report line reaches the judge; the claims reader gets the how-it-went part and only it" \
+  "$rfound $(grep -c zebra-marker-42 "$T/dev/input-claims" 2>/dev/null || true) $(grep -c okapi-marker-17 "$T/dev/input-claims" 2>/dev/null || true)" "0 1 0"
+check "loop: outcome.json has the claims from the report, with the quote" \
+  "$(jq -c '[.claims_source, .needs[0].verdict, .needs[0].claimed, .needs[0].claimed_quote, .self_report]' "$R/outcome.json" 2>/dev/null)" \
+  '["report","met",true,"I wrote the note and saved it.","consistent"]'
+check "loop: the claims reader's system prompt is claims.md as it is" \
+  "$(cmp -s "$R/steps/claims-system.md" "$PROMPTS_DIR/claims.md" && echo same || echo different)" "same"
+check "loop: the claims reader runs on MODEL_CLAIMS with MAX_BUDGET_CLAIMS" \
+  "$(sed -n '/^--model$/{n;p;}' "$T/dev/input-claims" 2>/dev/null | head -n 1) $(sed -n '/^--max-budget-usd$/{n;p;}' "$T/dev/input-claims" 2>/dev/null | head -n 1)" "stub-claims 0.25"
 check "loop: the persona sees the visible text in screenshot pixels" \
   "$(grep -c '^- "Save" @ \[50,100 - 150,130\]$' "$T/dev/turn-0.txt")" "1"
 check "loop: a developer id never reaches the persona" "$(grep -c 'secret_save' "$T/dev/turn-0.txt" "$R/steps/system-prompt.md" | awk -F: '{s += $2} END {print s}')" "0"
@@ -1409,11 +2437,14 @@ check "loop: both state reads are taken under the persona's font scale" "$(tr '\
 check "loop: the device's own profile is back after the run" "$(on_device)" "1.0 no "
 check "loop: summary.json" \
   "$(jq -c '[.outcome, .outcome_reason, .steps, .verified, .self_report, .tainted, .rejected_findings, .cost_usd]' "$R/summary.json")" \
-  '["done","saved it",3,"met","consistent",false,1,0.0500]'
+  '["done","saved it",3,"met","consistent",false,1,0.0600]'
+check "loop: summary.json says where the claims came from" "$(jq -r .claims_source "$R/summary.json")" "report"
 # The Android run's prompts, byte for byte as they were at commit 64d608b: the
 # web driver's words (T_SCREEN, screen_notes) must not change a thing here.
 # The system prompt changed on purpose with the funnel (the needs numbered,
-# need_no in the answer format); the turn prompts did not.
+# need_no in the answer format), and with the friction map (friction in the
+# answer format and its definition, three lines added); the turn prompts did
+# not.
 check "loop: on Android the turn prompt still says the phone screen, and nothing follows it but the texts" \
   "$(grep -A1 '^Below is ' "$T/dev/turn-0.txt")" \
   "Below is your phone screen now (shot-001, 540x1200 px).
@@ -1421,19 +2452,29 @@ Texts visible on the screen with their positions [x1,y1 - x2,y2] (aiming aid onl
 check "loop: on Android the system prompt has no key left" "$(grep -c '{{' "$R/steps/system-prompt.md")" "0"
 check "loop: on Android the system prompt and the turn prompts are byte for byte what they were" \
   "$(for f in "$R/steps/system-prompt.md" "$T/dev/turn-0.txt" "$T/dev/turn-1.txt" "$T/dev/turn-2.txt"; do sum_of <"$f"; done | tr '\n' '|')" \
-  "63373578 4299|1997987686 225|3765573516 416|1491356043 510|"
+  "2836740321 4517|1997987686 225|3765573516 416|1491356043 510|"
 # The funnel's raw material: the need each step was for, the screen texts each
 # screenshot came with, and the run's funnel.json.
 check "loop: the persona's needs are numbered in the system prompt" \
   "$(grep -cx -- '- \*\*needs\*\*:' "$R/steps/system-prompt.md") $(grep -cx '  1\. Write a note saying hello world' "$R/steps/system-prompt.md")" "1 1"
 check "loop: every step file has the need number" \
   "$(jq -cs '[.[].need_no]' "$R"/steps/shot-[0-9][0-9][0-9].json 2>/dev/null)" "[1,1,1]"
+check "loop: every step file has friction, checked: a quoted TRUE is true, none is null" \
+  "$(jq -cs '[.[] | [has("friction"), .friction]]' "$R"/steps/shot-[0-9][0-9][0-9].json 2>/dev/null)" "[[true,true],[true,null],[true,null]]"
+check "loop: funnel.json has the run's friction: its step, and the steps without one as unknown" \
+  "$(jq -c '.friction | [.unknown_steps, [.steps[].sid]]' "$R/funnel.json" 2>/dev/null)" '[["shot-002","shot-003"],["shot-001"]]'
 check "loop: every screenshot has its screen texts saved, exactly as the persona got them" \
   "$(cat "$R/steps/shot-001.hints.txt" 2>/dev/null)|$(ls "$R"/steps/shot-[0-9][0-9][0-9].hints.txt 2>/dev/null | wc -l | tr -d ' ')" \
   '- "Save" @ [50,100 - 150,130]|3'
 check "loop: funnel.json: the need confirmed, nothing lost" \
   "$(jq -c '[.funnel, .id, .run, .outcome, .tracked, .judged, .needs[0].stage, .needs[0].segments, .needs[0].loss]' "$R/funnel.json" 2>/dev/null)" \
   '[1,"p1",1,"done",true,true,"confirmed",[{"from":"shot-001","to":"shot-003"}],null]'
+# timing.tsv: the device calls, the characters typed and the field's read-back
+# (none for a tap; unknown for typing on a screen with no text field).
+check "loop: timing.tsv has the characters typed and the read-back of each turn" \
+  "$(awk -F'\t' '$1=="shot-001"{print $6,$7,$8} $1=="shot-002"{print $6,$7,$8}' "$R/steps/timing.tsv" | tr '\n' '|')" "0 0 -|2 11 unknown|"
+check "loop: the read-back of a typing turn is kept next to its step" \
+  "$(head -n 1 "$R/steps/shot-002.typed.txt" 2>/dev/null) $(ls "$R"/steps/shot-*.typed.txt 2>/dev/null | wc -l | tr -d ' ')" "unknown 1"
 
 # 2. A gesture the persona avoids, a reply that is not JSON, coordinates off
 #    the screen, and the patience cap.
@@ -1455,8 +2496,11 @@ check "loop: a tap off the screenshot is refused, not sent" \
 check "loop: the persona's patience ends the run at 4 turns, not MAX_STEPS" \
   "$(jq -c '[.outcome, .steps]' "$R/summary.json") $(grep -c '^turn$' "$T/dev/model-calls")" '["limit",4] 4'
 check "loop: with no needs there is no judge call" "$(grep -c '^judge$' "$T/dev/model-calls")" "0"
+check "loop: with no needs there is no claims call" "$(grep -c '^claims$' "$T/dev/model-calls")" "0"
 check "loop: with no needs, a need number the persona gives is null" \
   "$(jq -cs '[.[] | [has("need_no"), .need_no]]' "$R"/steps/shot-[0-9][0-9][0-9].json 2>/dev/null)" "[[true,null],[true,null],[true,null]]"
+check "loop: a reply without friction is stored with it, as null" \
+  "$(jq -cs '[.[] | [has("friction"), .friction]]' "$R"/steps/shot-[0-9][0-9][0-9].json 2>/dev/null)" "[[true,null],[true,null],[true,null]]"
 check "loop: a turn with no valid reply has no step file, but its screen texts are saved" \
   "$(ls "$R"/steps/shot-[0-9][0-9][0-9].json | wc -l | tr -d ' ') $(ls "$R"/steps/shot-[0-9][0-9][0-9].hints.txt 2>/dev/null | wc -l | tr -d ' ') $([ -f "$R/steps/shot-002.hints.txt" ] && echo shot-002)" \
   "3 4 shot-002"
@@ -1479,6 +2523,91 @@ check "loop: a failed reset is a skipped run, with no model call" \
   "$rc $(jq -r .outcome "$R/summary.json") $(wc -l <"$T/dev/model-calls" | tr -d ' ')" "1 skipped 0"
 check "loop: a failed reset leaves the device's profile alone" "$(on_device) $(calls_matching 'font_scale 1.3')" "1.0 no  0"
 check "loop: a skipped run has no funnel.json" "$([ -e "$R/funnel.json" ] && echo yes || echo no)" "no"
+
+# 4b. The field does not hold what was typed: the turn's note says it may be
+#     the rig, the run is tainted (typing_mismatch), the loss is rig?. The
+#     report has a "how it went" part, so the claims reader is called (its
+#     reply from run 1 says the need is claimed).
+printf '%s\n' '# Raport' '' '## Jak poszło' 'I wrote the note.' '' '## Problems' >"$T/dev/report"
+echo '{"needs": [{"need": "Write a note saying hello world", "verdict": "not_met", "claimed": true, "evidence": "", "note": "nothing"}]}' >"$T/dev/judge"
+loop_reset "$(turn '{"type": "type", "text": "hello world"}')" "$(turn '{"type": "done", "reason": "saved it"}')"
+fxml 'hello wor' >"$T/dev/ui.xml"
+R="$T/loop/p1/run-3"
+: >"$T/loop/log"
+rc="$(loop_run "$P1" "$R" 3)"
+check "loop: a field that does not hold the typed text: the read-back says mismatch" \
+  "$rc $(head -n 1 "$R/steps/shot-001.typed.txt" 2>/dev/null)" "0 mismatch"
+check "loop: a typing mismatch taints the run, that turn suspect" \
+  "$(jq -c '[.tainted, [.taint[] | [.kind, .at, (.suspect_steps | join(" "))]]]' "$R/summary.json" 2>/dev/null)" '[true,[["typing_mismatch","shot-001","shot-001"]]]'
+check "loop: the persona is told the field may not show it because of the rig" \
+  "$(grep -cF 'Your previous action was performed: wpisano tekst: hello world — pole nie pokazuje dokładnie wpisanego tekstu; to mogła być usterka stanowiska testowego, nie aplikacji [rig].' "$T/dev/turn-1.txt" 2>/dev/null)" "1"
+check "loop: timing.tsv records the mismatch" \
+  "$(awk -F'\t' '$1=="shot-001"{print $6,$7,$8}' "$R/steps/timing.tsv")" "2 11 mismatch"
+check "loop: the need's loss is rig? by the typing mismatch" \
+  "$(fneed "$(cat "$R/funnel.json" 2>/dev/null)" 1 ".loss | $LOSS")" '["shot-002","believed_done",true,"typing_mismatch"]'
+check "loop: the mismatch is logged as a warning" \
+  "$(grep -c 'WARNING: shot-001: the field does not hold the text that was typed' "$T/loop/log")" "1"
+
+# 4c. Typing through the IME, end to end: every character, one commit, and the
+#     device's own keyboard back afterwards.
+echo '{"needs": [{"need": "Write a note saying hello world", "verdict": "met", "claimed": true, "evidence": "x", "note": "x"}]}' >"$T/dev/judge"
+loop_reset "$(turn '{"type": "type", "text": "Zażółć gęślą jaźń"}')" "$(turn '{"type": "done", "reason": "saved it"}')"
+fxml 'Zażółć gęślą jaźń' >"$T/dev/ui.xml"
+R="$T/loop/p1/run-4"
+rc="$(ANDROID_TYPING=ime loop_run "$P1" "$R" 4)"
+check "loop, ime: one commit, every character, read back ok" \
+  "$rc $(awk -F'\t' '$1=="shot-001"{print $6,$7,$8}' "$R/steps/timing.tsv") $(grep -c '^shell am broadcast -a ADB_INPUT_B64' "$T/dev/calls")" "0 1 17 ok 1"
+check "loop, ime: the persona is told what was typed, accents and all" \
+  "$(sed -n 1p "$R/actions.log" | cut -f4)" "wpisano tekst: Zażółć gęślą jaźń"
+check "loop, ime: an untainted run, and the device's own keyboard back with no state left" \
+  "$(jq -c .tainted "$R/summary.json" 2>/dev/null) $(cat "$T/dev/ime") $([ -e "$RUNS_DIR/.device-ime-fake-device" ] && echo kept || echo gone)" \
+  "false com.example.kbd/.Latin gone"
+rm -f "$T/dev/ui.xml"
+
+# 4d. A persona with needs whose report has no "how it went" part: no claims
+#     call, so no claims transcript. Its cost is 0, and the run still ends with
+#     a summary.json whose cost is that of the other calls (once a missing
+#     transcript cost "0\n0", add_cost broke, and no summary.json was written).
+printf '%s\n' '# Raport' '' '## Problems' '- nothing' >"$T/dev/report"
+echo '{"needs": [{"need": "Write a note saying hello world", "verdict": "not_met", "claimed": false, "evidence": "", "note": "nothing"}]}' >"$T/dev/judge"
+loop_reset "$(turn '{"type": "give_up", "reason": "enough"}')"
+R="$T/loop/p1/run-5"
+rc="$(loop_run "$P1" "$R" 5)"
+check "loop: no how-it-went part, no claims call: the model calls are the turn, the report and the judge"   "$rc $(tr '\n' ' ' <"$T/dev/model-calls") $([ -e "$R/steps/claims.jsonl" ] && echo claims-transcript || echo no-claims-transcript)"   "0 turn report judge  no-claims-transcript"
+check "loop: no how-it-went part: summary.json is written, its cost that of the other calls, the claims the judge's"   "$(jq -c '[.claims_source, (.cost_usd * 10000 | round)]' "$R/summary.json" 2>/dev/null)" '["judge",300]'
+
+# 5. report_claims on its own, against the same stand-in CLI: a usable reply
+#    replaces the judge's claims; anything else keeps them, and a report with
+#    no "how it went" part makes no call at all.
+RC="$T/loop/claims/run-1"
+mkdir -p "$RC/steps"
+printf '%s\n' '# Raport' '' '## Jak poszło' 'I wrote it, the second one I did not get to.' '' '## Problemy' >"$RC/report.md"
+RC_J2='{"needs":[{"verdict":"met","claimed":true},{"verdict":"not_met","claimed":true}]}'
+# rc_call <run-dir> <outcome> <judge-json> <claims-reply> — report_claims's
+# answer as [claims_source, the claims], after the queue is reset.
+rc_call() {
+  : >"$T/dev/model-calls"
+  rm -f "$1/steps/claims.jsonl" "$1/steps/claims-system.md"
+  printf '%s\n' "$4" >"$T/dev/claims"
+  (
+    CLAUDE_BIN="$T/stub-loop-claude"
+    report_claims '{"needs":["a","b"]}' "$1" "$2" "$3"
+  ) 2>>"$T/loop/log" | jq -c '[.claims_source, [.needs[].claimed]]' 2>/dev/null
+}
+check "report claims: a usable reply replaces the judge's claims" \
+  "$(rc_call "$RC" limit "$RC_J2" '{"needs":[{"no":1,"claimed":false,"quote":"I wrote it"},{"no":2,"claimed":null,"quote":""}]}')" '["report",[false,null]]'
+check "report claims: a reply that is not JSON keeps the judge's claims, after one call" \
+  "$(rc_call "$RC" limit "$RC_J2" 'not JSON at all') $(grep -c '^claims$' "$T/dev/model-calls")" '["judge",[true,true]] 1'
+check "report claims: a reply with the wrong number of needs keeps the judge's claims" \
+  "$(rc_call "$RC" limit "$RC_J2" '{"needs":[{"no":1,"claimed":true,"quote":"I wrote it"}]}')" '["judge",[true,true]]'
+RC0="$T/loop/claims/run-2"
+mkdir -p "$RC0/steps"
+printf '%s\n' '# Raport' '' '## Problemy' '- a [shot-001]' >"$RC0/report.md"
+check "report claims: a report with no how-it-went part keeps the judge's claims, with no call" \
+  "$(rc_call "$RC0" done "$RC_J2" '{"needs":[{"no":1,"claimed":false,"quote":"x"},{"no":2,"claimed":false,"quote":"y"}]}') $(grep -c '^claims$' "$T/dev/model-calls") $([ -e "$RC0/steps/claims.jsonl" ] && echo jsonl || echo no-jsonl)" \
+  '["judge",[true,true]] 0 no-jsonl'
+check "report claims: no judge answer is null, with no call" \
+  "$(: >"$T/dev/model-calls"; (CLAUDE_BIN="$T/stub-loop-claude"; report_claims '{"needs":["a","b"]}' "$RC" done null) 2>>"$T/loop/log") $(grep -c '^claims$' "$T/dev/model-calls")" "null 0"
 
 # --- the web driver, against a stand-in Node driver and curl ---------------------------------------
 #
@@ -2191,6 +3320,8 @@ check "web loop: the screen texts saved per screenshot: the browser's note first
   "$(cat "$R/steps/shot-001.hints.txt" 2>/dev/null)#$(cat "$R/steps/shot-002.hints.txt" 2>/dev/null)#$([ -f "$R/steps/shot-003.hints.txt" ] && wc -c <"$R/steps/shot-003.hints.txt" | tr -d ' ')" \
   '- "Delete" @ [50,100 - 150,130]#A browser message box is open (it is not on the screenshot): "Delete this note?". Buttons: OK and Cancel. OK = {"type": "enter"}, Cancel = {"type": "back"}.
 - "Delete" @ [50,100 - 150,130]#0'
+check "web loop: timing.tsv has no characters typed and no read-back on web" \
+  "$(awk -F'\t' '$1 ~ /^shot-/ {print $7, $8}' "$R/steps/timing.tsv" 2>/dev/null | tr '\n' '|')" "0 -|0 -|0 -|"
 check "web loop: funnel.json: done in the need's segment with no judge, lost how unknown" \
   "$(jq -c '[.outcome, .judged, .needs[0].stage, .needs[0].loss.how, .needs[0].loss.at]' "$R/funnel.json" 2>/dev/null)" \
   '["done",false,"started","unknown","shot-003"]'

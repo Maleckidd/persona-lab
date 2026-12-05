@@ -114,9 +114,10 @@ while [ $# -gt 0 ]; do
 done
 
 resolve_claude
-# The app's flow stages for the funnel, if the config has any: a bad file stops
-# here, before anything runs.
+# The app's flow stages and screen names for the funnel, if the config has
+# any: a bad file stops here, before anything runs.
 funnel_stages_load
+funnel_screens_load
 
 # --- 6. synthesis (defined first so --synthesize-only can jump to it) ----------
 
@@ -239,7 +240,7 @@ ENGINE_VERSION="$(engine_version)"
 log "session $SESSION_ID — $APP_NAME $APP_VERSION, engine ${ENGINE_VERSION:-not a git checkout}"
 [ -z "$SEEDED" ] || mark_seeded_session "$SESSION"
 if declare -F capture_state >/dev/null && [ "$JUDGE_OUTCOME" = 1 ]; then
-  log "outcome check: on (capture_state hook, judge $MODEL_JUDGE, plus each persona's \"expect\" patterns)"
+  log "outcome check: on (capture_state hook, judge $MODEL_JUDGE, claims from the report $MODEL_CLAIMS, plus each persona's \"expect\" patterns)"
 elif declare -F capture_state >/dev/null; then
   log "outcome check: only for personas with \"expect\" patterns (JUDGE_OUTCOME=0)"
 else

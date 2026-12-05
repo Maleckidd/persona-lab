@@ -23,6 +23,10 @@ export function collectUnits({ labels }) {
   const INTERACTIVE =
     'a[href],button,input,select,textarea,summary,label,[role=button],[role=link],[role=checkbox],[role=radio],' +
     '[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[onclick],[tabindex]:not([tabindex^="-"])';
+  // An icon font draws its ligature words as pictures: the person sees a cart,
+  // never the word "shopping_cart". A leaf element set in one is no text.
+  const ICON_FONT = /\bmaterial[ -]?(icons|symbols)\b|\bicons?\b/i;
+  const isIconGlyph = (el) => el.childElementCount === 0 && ICON_FONT.test(getComputedStyle(el).fontFamily);
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const units = [];
@@ -94,6 +98,7 @@ export function collectUnits({ labels }) {
       }
       if (n.nodeType !== Node.ELEMENT_NODE) continue;
       if (SKIP.has(String(n.localName).toLowerCase())) continue;
+      if (isIconGlyph(n)) continue;
       if (n.tagName === 'INPUT' || n.tagName === 'SELECT' || n.tagName === 'TEXTAREA') {
         const u = unitFor(n);
         u.parts.push(controlText(n));

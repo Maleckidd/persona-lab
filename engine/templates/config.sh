@@ -7,6 +7,7 @@ APP_ID="<com.example.app>"
 APP_REPO="$(cd "$CONFIG_DIR/../.." && pwd)"   # the repository the synthesis reads
 PLATFORM=android               # android (adb: an emulator or a phone) | web — picks engine/lib/driver-<platform>.sh
 ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"   # PLATFORM=android
+ANDROID_TYPING="${ANDROID_TYPING:-keys}"   # PLATFORM=android: keys (adb input text, ASCII only) | ime (ADBKeyBoard, every character; docs/writing-a-config.md)
 
 BUILD_CMD="${BUILD_CMD:-}"   # optional, run in APP_REPO before the session
 APK="${APK:-}"               # optional, PLATFORM=android, installed with adb install -r
@@ -98,7 +99,7 @@ reset_app() {
 #   printf '# Items\n\n'
 #   web_eval 'JSON.parse(localStorage.getItem("items") || "[]").map(i => "- " + i.title).join("\n")'
 # }
-JUDGE_OUTCOME=1              # 0: no judge call; "expect" patterns are still checked
+JUDGE_OUTCOME=1              # 0: no judge call (and no claims call); "expect" patterns are still checked
 
 # Hand-written personas (--personas-file) may add two fields a persona never sees:
 #   "expect": [{"need": 1, "label": "the note is saved", "matches": "regex"},
@@ -115,6 +116,8 @@ MODEL_GENERATOR=opus
 MODEL_SYNTHESIS=opus
 MAX_BUDGET_PER_CALL=1.00
 MAX_BUDGET_SYNTHESIS=5.00
+MODEL_CLAIMS=haiku           # reads what the persona's report says it achieved
+MAX_BUDGET_CLAIMS=0.25
 UI_HINTS=text                # none | text | full
 SYNTHESIS_LANG=en
 SYNTHESIS_FOCUS=""           # extra instruction for a study aimed at one feature
@@ -127,6 +130,12 @@ TYPE_CALL_SECONDS=5          # typing slower than this per word or line break is
 # where pattern is a regex matched, ignoring case, against each line of the
 # screen texts the persona got (needs UI_HINTS other than none).
 # FUNNEL_STAGES_FILE="$CONFIG_DIR/funnel-stages.json"
+
+# Optional: one name per screen for the friction map (docs/writing-a-config.md),
+# in screens.json next to this file: [{"id": "editor", "label": "Note editor",
+# "pattern": "^(New note|Nowa notatka)$"}, …], each pattern a regex matched,
+# ignoring case, against the title the engine read from a screen.
+# FUNNEL_SCREENS_FILE="$CONFIG_DIR/screens.json"
 
 # Phrases that exist only in the repo's code/docs (class names, internal terms).
 ISOLATION_SENTINELS=""

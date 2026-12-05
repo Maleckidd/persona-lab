@@ -28,7 +28,7 @@ app. Read `partly` as "not obviously missing", not as "half done", and read
 The verdict counts only needs the judge could decide. Needs it marks
 `unverifiable` — anything the app's end state cannot show — drop out of the
 arithmetic entirely: `met` is "nothing came out `not_met`, `partly` or failed"
-(`engine/lib/verify.sh:262`). The clean run in
+(`engine/lib/verify.sh:444`). The clean run in
 `sample/` is exactly this case: Kuba's first need is `met`, his second ("see
 straight away whether the app wants an account") is `unverifiable`, and the run
 is `met`. That is defensible but easy to over-read. A `met` run is a claim
@@ -59,30 +59,59 @@ hand. Only the selftest covers the positive case. The opposite direction has
 fired for real: `underclaimed` caught Kuba twice in the 2026-11-14 session, where the
 recipe was saved correctly and he left unable to confirm it. Until an
 overclaim is caught in a real session, treat "no overclaim" as "not detected",
-not as "did not happen".
+not as "did not happen". The rule changed again with the claims read from the
+persona's report ([outcome-check.md](outcome-check.md)): a belief written in
+the report now counts in any outcome, not only after `done`. Counts of
+`overclaimed` and `underclaimed` before and after that change are not
+comparable.
 
-### An underclaim on one need is flagged in the funnel only
+### An underclaim on one need is flagged per need only with claims from the report
 
-`underclaimed` in `summary.json` requires the whole run to be `met`
-(`verify.sh:268`). A run where one need is `met` with `claimed: false` and
-another is `partly` still comes out `consistent` there. The funnel flags the
-need itself: `flags: ["underclaimed"]` in the run's `funnel.json`, and a line
-under "Underclaimed needs" in the session's `funnel.md`. `summary.json`,
-`--compare` and the history still count only the whole-run flag.
+With the claims read from the report (`claims_source: "report"`),
+`underclaimed` in `summary.json` is per need: one `met` need the report
+disclaims (`claimed: false`) is enough, and `outcome.json` counts them in
+`needs_underclaimed` (`verify.sh:437`, `:456`). Runs whose claims are the
+judge's keep the whole-run rule: the run must be `met` (`verify.sh:452`),
+so one need `met` with `claimed: false` next to one that is `partly` still
+comes out `consistent` there. In both cases the funnel flags the need itself:
+`flags: ["underclaimed"]` in the run's `funnel.json`, and a line under
+"Underclaimed needs" in the session's `funnel.md`. `--compare` and the history
+still count runs by `self_report`, not needs.
 
-### `underclaimed` is read off how the run ended, not off what the persona believed
+### `underclaimed` is read off the report only when the claims come from it
 
-The rule is "the run did not end in `done`, and the state says `met`"
-(`verify.sh:268`). It does not read the report. A persona that runs out of
+With the claims read from the report, `underclaimed` is what the persona wrote:
+a `met` need its "how it went" part calls a failure or doubts. A persona that
+runs out of turns with everything in place and says nothing about a need is
+not flagged for it (silence is `claimed: null`). The clean run in `sample/`
+predates this: it ended on its turn limit (`outcome: limit`), his tenth and
+last action was a tap on the list that held the recipe, and the run stopped
+before he saw it. His report says he could not tell whether the save had
+worked, which the claims call would read as `claimed: false` (claims.md
+counts doubt as false; not yet measured on a real report).
+
+When the claims are the judge's (`claims_source: "judge"`: no "how it went"
+part, an unusable answer, or a run from before this change), the old rule
+stands: "the run did not end in `done`, and the state says `met`"
+(`verify.sh:452`). It does not read the report, so a persona that runs out of
 turns with everything in place is flagged exactly like one that gives up in
-doubt. The clean run in `sample/` ended on its turn limit (`outcome: limit`):
-his tenth and last action was a tap on the list that held the recipe, and the
-run stopped before he saw it. His report does say he could not tell whether the
-save had worked, so the flag is right there, but on the report's evidence, not
-the rule's. The judge is no help on this point: it is given how the run ended
-and not the report, and in that run it marked the need `claimed: true`. Read
-`underclaimed` as "stopped short of saying done", and open `report.md` for
-whether the persona doubted the result.
+doubt, and the judge, given how the run ended and not the report, marks such a
+need `claimed: true`. Read `underclaimed` there as "stopped short of saying
+done", and open `report.md` for whether the persona doubted the result.
+
+### What the persona believes is a second model reading one paragraph
+
+`claimed` comes from a short tool-free call, haiku by default
+(`MODEL_CLAIMS`), that reads only the report's "how it went" part: not the
+reason given with `done`, not the think-aloud, not the app. Its quotes
+(`claimed_quote`) are not checked against the text by the engine, so a made-up
+quote passes. A sentence about the whole session ("nothing worked") covers
+every need it plainly covers, including one the persona never named. A failed
+call, or an answer the engine rejects, falls back to the judge's claims with
+only a log line and `claims_source: "judge"` to show it. A config whose
+`report.md` override uses another first heading than `Jak poszło` or
+`How it went` must set `CLAIMS_SECTION`, or every run falls back. How well
+haiku reads short Polish text for this has not been measured.
 
 ## The rig
 
@@ -91,12 +120,12 @@ whether the persona doubted the result.
 Until this fix the app was read before the run under the device's own profile
 and after it under the persona's, because the profile went on between the two
 reads. `ui_collect` drops any line it already saw on an earlier screen
-(`engine/lib/driver-android.sh:326`), so whether a repeated heading survives depends on
+(`engine/lib/driver-android.sh:437`), so whether a repeated heading survives depends on
 the layout, which depends on the font scale. Result: a line in `state-new.md`
 that the persona never wrote (`marek-60-sekund`, iteration 12, both runs).
 
 Both reads now run under the persona's profile (`read_before`,
-`engine/lib/persona-loop.sh:55`), at the price of one more cold start per run.
+`engine/lib/persona-loop.sh:59`), at the price of one more cold start per run.
 Checked on the emulator on 2026-11-18, on the demo library, with the model
 replaced by a stand-in that ends each run on its first turn, so that nothing
 but the two reads can put a line in `state-new.md`. At font scale 1.3 both
@@ -118,9 +147,9 @@ because the example's demo reset taps fixed coordinates.
 
 The device's own values are now kept in a file, `runs/.device-profile-<serial>`,
 while a persona's are on. They are put back after each run, on any exit a
-shell can trap (`device_exit_traps`, `engine/lib/device.sh:111`), and, after a
+shell can trap (`device_exit_traps`, `engine/lib/device.sh:118`), and, after a
 `kill -9` or a host that went down, at the start of the next session before
-anything touches the app (`engine/run.sh:216`). A run never overwrites a file it
+anything touches the app (`engine/run.sh:227`). A run never overwrites a file it
 finds, because what the device shows at that point is a persona's.
 
 The selftest covers the file rule and the traps against a stand-in `adb`,
@@ -136,20 +165,97 @@ and read an empty `state-new.md`.
 
 Two mechanisms produced corrupted text. One is fixed: `adb shell` drained the
 text itself from stdin, so everything after the first line vanished, and a
-persona gave up over "the app cuts my text off" (`driver-android.sh:382`, now
+persona gave up over "the app cuts my text off" (`driver-android.sh:493`, now
 `</dev/null` on every call). The other is mitigated, not removed: injected at
 full speed, a loaded emulator drops characters inside a React Native
 `TextInput` while the keyboard composes, so the engine types one word per
-device call with a pause (`driver-android.sh:351-389`) and flags a turn that averages
-more than `TYPE_CALL_SECONDS` a call as `slow_typing` (`verify.sh:30`).
+device call with a pause (`driver-android.sh:462-500`) and flags a turn that
+averages more than `TYPE_CALL_SECONDS` a call as `slow_typing`
+(`verify.sh:41`).
 
-Three caveats on that flag. The threshold sits between two observations — ten
-long texts at up to 4.6 s a call arrived whole, one at 5.8 s did not — and is
-not calibrated. Corruption from any other cause is still unflagged. And it
-cannot be applied to old runs: `steps/timing.tsv` written before `beddf90`
-holds no per-turn call count, so re-verifying such a run reports the turn as a
-`stall` instead. The counter-example in `sample/` is one of those runs; its
-`README.md` works the case through.
+After every typing turn, in both typing modes, the engine now also reads the
+focused field back from the UI dump (`driver-android.sh:563-657`). That
+catches what lands in the field: a field that does not hold the sent text is
+a `typing_mismatch` (`verify.sh:35`), whatever the pace, and the persona is
+told on that turn that it may be the rig. It cannot see everything. Lines that
+went past an Enter that submitted the field or moved focus on, a password
+field, and a dump that failed are `unknown`, and `slow_typing` still applies
+to them. A field the app itself reformats or cuts (a `maxLength`, trimming,
+forced capitals) also reads as a `typing_mismatch`, so an app behaviour can be
+marked `rig?`; the synthesis is told that the same cut in other runs is the
+app's doing. And a persona who types exactly the text of the field's hint
+(the placeholder) gets a false mismatch: an empty field reports its hint as
+its text, so a text equal to the hint is read as an empty field.
+
+Three caveats on the `slow_typing` flag. The threshold sits between two
+observations — ten long texts at up to 4.6 s a call arrived whole, one at
+5.8 s did not — and is not calibrated. Corruption from any other cause is
+caught only when the read-back sees it. And it cannot be applied to old runs:
+`steps/timing.tsv` written before `beddf90` holds no per-turn call count, so
+re-verifying such a run reports the turn as a `stall` instead. The
+counter-example in `sample/` is one of those runs; its `README.md` works the
+case through.
+
+### Typing through the IME
+
+`ANDROID_TYPING=ime` sends each line through ADBKeyBoard as one commit, so it
+types faster than a person: on the emulator a 12-line Polish ingredient list
+(189 characters) took 25.0 s through the IME, read-back included, and 46.4 s
+with keys, most of the IME's time being the engine's own pauses around each
+Enter. The persona's budget is turns, not time, and committing text is how an
+on-screen keyboard delivers it; the time of each turn stays in
+`steps/timing.tsv` (`act`, `chars`). The clipboard is not used to paste the
+text, because it would overwrite the clipboard a persona may have been given
+(`clipboard_set`).
+
+The system keyboard is device state. The engine switches to ADBKeyBoard only
+around a type action and back right after it, on any exit a shell can trap,
+and at the start of the next session after a `kill -9`; ADBKeyBoard stays
+enabled, not selected. One difference between the modes stays visible: after
+the switch back, the phone shows its own on-screen keyboard (on the emulator,
+whose hardware keyboard had kept it hidden before, it covered the lower part
+of the screen and moved the form's Save button from y≈2240 to y≈1420), so in
+`ime` mode the screenshot after a type action shows that keyboard, as a
+person who just typed would see it. With `keys` the same emulator shows none.
+The engine does not hide it.
+
+What was checked, on one emulator (API 37) and one React Native form, through
+the engine's `perform_action` with no model:
+
+- A 55-character title with Polish letters, an em dash, `&`, double quotes,
+  `$HOME`, backticks and a trailing `-n` was read back `ok` (3.6 s with the
+  read-back). The 12-line list above was read back `ok` in both modes (keys
+  ASCII-folded). A 1300-character single line went in as 3 commits and was
+  read back `ok` in 5.9 s; the dump held the whole field, over 3000
+  characters by then. The stored recipe kept every Polish letter and the
+  line structure.
+- After every type action the device's own keyboard was back and no state
+  file was left. A `kill -9` in the middle of typing left ADBKeyBoard
+  selected and the state file in place; the next start warned and switched
+  back. A TERM switched back at once (exit 143).
+- A numeric field that keeps only 4 characters turned "15 minut" into
+  "15 m" in both modes, and the turn came out a `typing_mismatch` with
+  `[rig]`: the false incident the read-back cannot tell from a rig fault,
+  seen on a real form.
+- ADBKeyBoard's APK at the root of its repository (version 2.0) dropped every
+  commit on an emulator with a hardware keyboard; the `v2.5-dev` release
+  worked (see
+  [writing-a-config.md](writing-a-config.md#typing-on-android-android_typing)).
+
+The first whole session with `ime` (6 personas) lost whole commits in 3 of
+its runs: the field read back empty, or without the first line of a list,
+and the read-back marked each turn a `typing_mismatch`, so the needs lost
+there were counted under `rig?`, not against the app. On the emulator the
+cause reproduced without a model: after a few idle seconds, the moment after
+the switch the keyboard is selected but not yet bound to the field
+(`dumpsys input_method`: `mBoundToMethod=false`), and a commit sent then is
+dropped with no error (2 of 3 after an 8 s pause; none without the pause).
+The engine now waits for the binding as well as the selection, where the
+dump reports it; with that, 6 of 6 commits after an idle pause arrived, and
+the next whole session (6 personas, 11 type actions, Polish letters
+included) read every one back `ok`, with no run tainted.
+
+`keys` stays the default.
 
 ### A state read can tap the wrong thing
 
@@ -176,31 +282,34 @@ rather than 10 is up to the model. Check `funnel.md` or `summary.json`.
 
 ### `need_no` is the persona's own label
 
-Which need a step served is what the persona said in that turn's `need_no`,
-not something the engine sees on the screen. A persona that keeps the number
-of the need it started with while it is already doing something else moves
-the stretches, and with them `loss.at` and `switched`. A value outside 0..N is
-stored as `null` and the step belongs to no need, so a persona that labels
-badly shows up as a long `unknown_steps` list in `funnel.json`. How often the
-labels are wrong has not been measured.
+Which need a step served is what the persona said in that turn's `need_no`, not
+something the engine sees on the screen. A persona that keeps the number of the
+need it started with while it is already doing something else moves the
+stretches, and with them `loss.at`, `loss.left_at` and `switched`. A value
+outside 0..N is stored as `null` and the step belongs to no need, so a persona
+that labels badly shows up as a long `unknown_steps` list in `funnel.json`. How
+often the labels are wrong has not been measured.
 
-### For `switched`, `loss.at` is the last screen of the need, not the next one
+### `loss.left_at` is where the person moved on, not proof of the cause
 
-A need lost `switched` has its `loss.at` on the last screenshot labelled with
-that need. The screen on which the persona decided to move on is the next
-screenshot: the first of the next stretch, already labelled with the new need.
-In the first real session read with the funnel, the planted defect sat on that
-next screen. Open both when you look for the cause.
+`loss.at` is the last screenshot labelled with the need. `loss.left_at` is the
+next screenshot with a step file, the screen the last action led to. In the
+first real session read with the funnel, the one `switched` loss that met a
+planted defect met it on that next screen, so `left_at` exists. It says where,
+not why: the cause can be on either screen, so open both. With no `left_at`
+(the run ended inside the need, a trailing goodbye labelled 0 included) the
+decision was made on `at`.
 
-### Slow typing in another need's stretch is not caught
+### Slow typing or a typing mismatch in another need's stretch is not caught
 
-A `slow_typing` incident inside any stretch of a need marks that need's loss
-`rig?` (`slow_typing`): letters typed for the need may be lost, and the judge
-may have read the corrupted text as the app's fault. Only the need whose
-stretch holds the slow turn is marked. When a persona types text for one need
-in another need's stretch (the labels say which need a step served, not which
-need the text ends up in), the corrupted text is not caught, and that loss
-still counts as the app's. A `stall` only counts at the loss itself.
+A `slow_typing` or `typing_mismatch` incident inside any stretch of a need
+marks that need's loss `rig?` (`slow_typing`, `typing_mismatch`): letters
+typed for the need may be lost, and the judge may have read the corrupted
+text as the app's fault. Only the need whose stretch holds the turn is marked.
+When a persona types text for one need in another need's stretch (the labels
+say which need a step served, not which need the text ends up in), the
+corrupted text is not caught, and that loss still counts as the app's. A
+`stall` only counts at the loss itself.
 
 ### Claims of needs never worked on are ignored, and some losses are `unknown`
 
@@ -213,12 +322,14 @@ The judge also says `claimed: true` for every need of a run that ended
 `limit` or `error`: the persona declared nothing there, and the judge's rule
 for a need the person said nothing about is to call it claimed. In a real
 session that made a persona who said "I'm giving up on this one" and then ran
-out of turns on the next need look as if she believed both done. The funnel
-therefore sets `claimed` to `null` for every need of such a run: none is
-`claimed` or lost `believed_done`, a need worked on is lost `switched` or
-`limit` (or `error`), and a `met` one is `confirmed` without the
-`underclaimed` flag. A real belief the persona voiced in the think-aloud
-before the turns ran out is lost with it.
+out of turns on the next need look as if she believed both done. When the
+claims are the judge's, the funnel therefore sets `claimed` to `null` for every
+need of such a run: none is `claimed` or lost `believed_done`, a need worked on
+is lost `switched` or `limit` (or `error`), and a `met` one is `confirmed`
+without the `underclaimed` flag. With the claims read from the report they
+stand in such a run too, so a belief the persona voiced in its report now
+counts; one voiced only in the think-aloud before the turns ran out is still
+lost.
 
 `unknown` is the honest answer where the run did not record enough:
 
@@ -235,6 +346,43 @@ before the turns ran out is lost with it.
 
 `funnel.md` says how many of the app's losses are `unknown` next to their
 total.
+
+### Friction is the persona's word, keyed by a guessed title
+
+`friction` is the persona's own label, like `need_no`; how often it is right
+has not been measured. The screen it is counted under is a guess too:
+
+- The title is the top-most text near the top of the screen. That is not
+  always a title: a screen whose top line is a toolbar button is keyed by
+  that button, and a sheet opened over a screen keys as the screen below
+  while its title stays higher.
+- Screens whose title is text the person typed (a list or a book it named)
+  keep that name, so they do not merge with each other.
+- The same screen in two languages is two rows unless `screens.json` names
+  it.
+- Typed text is matched with Polish letters folded and other non-ASCII
+  dropped; a field the app reformats beyond case and punctuation is not
+  recognised as typed.
+- A defect that is the absence of something (no confirmation after saving)
+  is felt on the next screen, so the friction lands there: read the
+  persona's words ("after <action> on <screen>") and `loss.left_at`.
+- `rig?` covers a suspect step and the step right after slow or mismatched
+  typing; a persona that keeps complaining later in the run about letters
+  the rig lost counts as the app's friction.
+- The system's own screens (a share sheet, a file picker) are rows of their
+  own.
+
+Measured once, on the first real session read with the funnel (six
+personas). That session predates the field, so the 41 friction steps were
+labelled by hand from the think-aloud; this checks the grouping, not how
+well a persona labels. The new-recipe form led with 3 personas, 3 runs, 14
+steps and 2 more `rig?` (the steps after slow typing), once `screens.json`
+joined its Polish and English titles; without it the form was two rows (2
+personas and 1). The recipe list came second with 3 personas and 10 steps.
+Three of the 13 rows were not titles: a recipe screen keyed by its text-size
+button (`A−`, 2 personas), the home screen keyed by the app's name in its
+header, and the system file picker keyed by the device's name. Five rows
+were books or lists keyed by their names.
 
 ## The web driver
 
@@ -364,7 +512,7 @@ the model on every persona turn. Whether `--bare`, used when
 
 The generator writes each persona's materials, and it can say where they are:
 Kuba's recipe comes as a message "copied to the clipboard". The engine can
-fill the clipboard (`clipboard_set`, `engine/lib/driver-android.sh:94`), but only a
+fill the clipboard (`clipboard_set`, `engine/lib/driver-android.sh:116`), but only a
 config's setup calls it, and the example's normal study does not. In the
 session of 2026-11-20, Kuba's second run tried to paste, found the field
 empty and gave up (`not_met`). On 2026-11-14 he hit the same empty field and
@@ -412,13 +560,19 @@ makes these two stronger is that the screenshots show the new behaviour, not
 only the old problem missing. And a fix can hold and still leave a problem:
 F-036, new in that session, is about the same switch F-025 moved.
 
-### Whether `loss.at` lands on the right screen
+### Whether `loss.at` and `loss.left_at` land on the right screen
 
-The funnel has only run on hand-made runs in the selftest and on stand-in
-sessions. Whether the screenshot it names as a need's loss is where a person
-reading the run would put it is not known; the first measurement is meant to
-be a seeded session, where the planted defects say where the losses should be.
-It has not been run.
+One seeded session (6 personas, one run each, 6 planted defects) is the only
+measurement so far. 4 of the planted defects were reached. Read by hand, a
+need was lost on one of them: a `switched` loss whose `loss.at` was the screen
+before the defect, and whose `loss.left_at` is the defect's screen. Counted
+with `loss.left_at`, a second one joins it: a `believed_done` loss whose next
+screen is the one the missing save confirmation should have been on. So 1 of
+4 by `loss.at` and a reader, 2 of 4 by `loss.left_at`. Of the other two, one
+was noticed and worked around and the other was on a screen nobody needed to
+act on, so no need was lost on either. Four
+defects and one session is far too little to call this a hit rate; it says the
+next screen is worth opening, not how often it is the right one.
 
 ### No calibration against real users
 
@@ -432,13 +586,13 @@ model can see in a screenshot.
 ### A session records the model alias, not the model
 
 The config names models by alias: `MODEL_PERSONA=sonnet`,
-`MODEL_GENERATOR=opus`, `MODEL_SYNTHESIS=opus`
-(`engine/templates/config.sh:77-79`), and by default the judge and the scorer
+`MODEL_GENERATOR=opus`, `MODEL_SYNTHESIS=opus`, `MODEL_CLAIMS=haiku`
+(`engine/templates/config.sh:114-119`), and by default the judge and the scorer
 inherit them. The CLI resolves an alias to whatever model it points at that day, and
 the CLI is whichever `claude` is on `PATH`, else the newest copy bundled with
-the desktop app (`engine/lib/common.sh:232`). The session's `summary.json`
+the desktop app (`engine/lib/common.sh:253`). The session's `summary.json`
 records `session`, `app`, `version`, `engine` and `runs`
-(`engine/run.sh:322`): the engine commit, but no model and no CLI version.
+(`engine/run.sh:333-335`): the engine commit, but no model and no CLI version.
 `isolation.md` names the persona alias and the CLI version, and the raw
 transcripts a session keeps (`*.jsonl`) open with the resolved model, but the
 engine reads neither back, and `sample/` publishes no transcripts. Found by
@@ -449,7 +603,7 @@ sessions months apart may be comparing two models, not two builds.
 
 ### Nothing records whether the isolation check ran
 
-`engine/run.sh --skip-isolation` skips step 2 (`engine/run.sh:87`, `:246`),
+`engine/run.sh --skip-isolation` skips step 2 (`engine/run.sh:91`, `:257`),
 and `summary.json` has no field for it. The engine logs to the terminal only,
 so the one trace of the check is the session's `isolation/` directory. Found
 by reading the code.
@@ -462,7 +616,7 @@ the check; read the claim against that session's own `isolation/isolation.md`.
 
 The selftest has 90 cases and needs no device and no model. Besides the
 logic that decides, it runs whole persona runs end to end
-(`engine/selftest.sh:432`): `run_persona` as a session calls it, with `adb` and
+(`engine/selftest.sh:2273`): `run_persona` as a session calls it, with `adb` and
 `sips` replaced on `PATH`, the CLI replaced by a script that answers each turn
 from a queue, and the config's hooks as shell functions. That covers what the
 loop itself enforces — the patience cap, refused gestures, coordinates off the
@@ -512,7 +666,7 @@ and video needs an emulator. On the web, see
 ### Runs are sequential, on one device
 
 A session drives one device (`ANDROID_SERIAL`) and runs one persona run at a
-time, each persona's runs in turn (`engine/run.sh:315-320`); nothing in
+time, each persona's runs in turn (`engine/run.sh:326-331`); nothing in
 `engine/` runs two at once, and a second emulator does not help. Wall-clock
 time grows linearly with personas × runs: the defaults (`PERSONA_COUNT=5`,
 `RUNS_PER_PERSONA=2`) are ten runs back to back, and a single run in the
@@ -521,7 +675,7 @@ time grows linearly with personas × runs: the defaults (`PERSONA_COUNT=5`,
 ### Every model call goes through one vendor's CLI
 
 All model calls go through Anthropic's `claude` CLI, in one wrapper
-(`claude_cli`, `engine/lib/common.sh:251`), and lean on its flags:
+(`claude_cli`, `engine/lib/common.sh:275`), and lean on its flags:
 `--tools ""`, `--setting-sources ""`, `--max-budget-usd`, stream-json in and
 out. The isolation is built from those flags. There is no other provider and
 no API client. The CLI has to be authenticated for a non-interactive process

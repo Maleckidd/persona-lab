@@ -31,6 +31,13 @@ load_config() {
   : "${APP_ID:?config.sh must set APP_ID}"
   : "${APP_REPO:?config.sh must set APP_REPO}"
   PLATFORM="${PLATFORM:-android}"
+  # How a persona's text reaches an Android device: keys (adb input text, a
+  # word per call, ASCII only) or ime (ADBKeyBoard, a commit per line, every
+  # character). Taken from the environment too, like ANDROID_SERIAL. It means
+  # nothing on web, where it is always keys.
+  ANDROID_TYPING="${ANDROID_TYPING:-keys}"
+  case "$ANDROID_TYPING" in keys | ime) ;; *) die "ANDROID_TYPING must be keys or ime, not '$ANDROID_TYPING'" ;; esac
+  [ "$PLATFORM" = android ] || ANDROID_TYPING=keys
   [ "$PLATFORM" != android ] || : "${ANDROID_SERIAL:?config.sh must set ANDROID_SERIAL}"
   if [ "$PLATFORM" = web ]; then
     # On web APP_ID only names the app in the logs; APP_URL is where it runs.
@@ -75,6 +82,12 @@ load_config() {
   JUDGE_OUTCOME="${JUDGE_OUTCOME:-1}"
   MODEL_JUDGE="${MODEL_JUDGE:-$MODEL_PERSONA}"
   MODEL_SCORER="${MODEL_SCORER:-$MODEL_SYNTHESIS}"
+  # What the persona believes it achieved: a second, short tool-free call after
+  # the judge that reads only the CLAIMS_SECTION part of its report (verify.sh,
+  # report_claims). CLAIMS_SECTION is a regex of report headings.
+  MODEL_CLAIMS="${MODEL_CLAIMS:-haiku}"
+  MAX_BUDGET_CLAIMS="${MAX_BUDGET_CLAIMS:-0.25}"
+  CLAIMS_SECTION="${CLAIMS_SECTION:-Jak poszło|How it went}"
   STATE_MAX_CHARS="${STATE_MAX_CHARS:-24000}"
   CAPTURE_SETTLE_SECONDS="${CAPTURE_SETTLE_SECONDS:-6}"
   # Rig incidents: a turn slower than STALL_SECONDS means the host slept or a
@@ -86,11 +99,13 @@ load_config() {
   # much longer than a turn before it counts as a stall.
   RESET_ALLOW_SECONDS="${RESET_ALLOW_SECONDS:-600}"
   # The same for what follows the last turn: reading the end state, the
-  # persona's report, the judge. Three to five minutes on a healthy rig.
+  # persona's report, the judge, the claims reader. Three to five minutes on a
+  # healthy rig.
   CLOSE_ALLOW_SECONDS="${CLOSE_ALLOW_SECONDS:-600}"
-  # Typing goes in one device call per word and per line break. A typing turn
-  # may take this long per call; with TYPE_SLOW_MIN_CALLS calls or more, a
-  # slower one is an incident of its own (verify.sh, slow_typing).
+  # Typing goes in one device call per word and per line break (keys), or per
+  # line and line break (ime). A typing turn may take this long per call; with
+  # TYPE_SLOW_MIN_CALLS calls or more, a slower one is an incident of its own
+  # (verify.sh, slow_typing).
   TYPE_CALL_SECONDS="${TYPE_CALL_SECONDS:-5}"
   TYPE_SLOW_MIN_CALLS="${TYPE_SLOW_MIN_CALLS:-10}"
   SYNTHESIS_LANG="${SYNTHESIS_LANG:-pl}"
@@ -111,10 +126,11 @@ load_config() {
 
 # platform_terms — exports the T_* words the prompts use to name the platform
 # (the kind of app, where the person uses it, what they read before, the rig's
-# limits), by PLATFORM and WEB_VIEWPORT (empty means phone). Exported, so
-# every render has them, a driver loaded or not. The Android words are the
-# prompts' original text, byte for byte. Empty ones are exported too, so that
-# their {{KEY}} is replaced.
+# limits), by PLATFORM and WEB_VIEWPORT (empty means phone), and on Android
+# the keyboard words by ANDROID_TYPING. Exported, so every render has them, a
+# driver loaded or not. The Android words are the prompts' original text, byte
+# for byte (with ANDROID_TYPING=keys, the default). Empty ones are exported
+# too, so that their {{KEY}} is replaced.
 platform_terms() {
   if [ "${PLATFORM:-android}" = web ]; then
     T_APP_KIND="web app"
@@ -159,11 +175,16 @@ platform_terms() {
     T_HANDS="your fingers"
     T_ON_DEVICE="on the phone"
     T_DEVICE_NOUN="phone"
-    T_KEYBOARD_RULE='- Typing goes through a test keyboard that cannot produce Polish diacritics (ą, ę, ł…) or other non-ASCII characters; they are typed without accents. This is a limitation of the test rig, NOT of the app. Do not report it.'
     T_SYSTEM_RULE='- Banners, tips and pop-ups from the phone'"'"'s keyboard or system (e.g. "keyboard size updated", "see more features") belong to the phone, not to the app. Dismiss or ignore them; do not report them.'
     T_LIMITS_RULE='- The test rig cannot switch to other apps, take photos, or open links outside the app. If your need would require that, try what the app offers, and when you hit that wall, say so in your notes.'
     T_MATERIALS_LIMIT="Remember the test can only type, not take photos or switch apps."
-    T_JUDGE_KEYBOARD_RULE="- The test rig's keyboard cannot type diacritics. Text without accents is not a defect."
+    if [ "${ANDROID_TYPING:-keys}" = ime ]; then
+      T_KEYBOARD_RULE='- Typing goes through a test keyboard that types every character as given, diacritics included.'
+      T_JUDGE_KEYBOARD_RULE="- The test rig types every character as given, diacritics included."
+    else
+      T_KEYBOARD_RULE='- Typing goes through a test keyboard that cannot produce Polish diacritics (ą, ę, ł…) or other non-ASCII characters; they are typed without accents. This is a limitation of the test rig, NOT of the app. Do not report it.'
+      T_JUDGE_KEYBOARD_RULE="- The test rig's keyboard cannot type diacritics. Text without accents is not a defect."
+    fi
     T_RIG_WHERE="on an Android emulator"
     T_RIG_EXTRA=""
     T_BACK_NOTE="(the phone's system Back)"
@@ -430,8 +451,14 @@ json_result() {
   fi
   jq -r '.result // empty' "$1" 2>/dev/null
 }
-# result_cost <transcript.jsonl> — its cost in USD (0 when absent).
-result_cost() { jq -rs '[.[] | select(.type == "result")] | last | .total_cost_usd // 0' "$1" 2>/dev/null || echo 0; }
+# result_cost <transcript.jsonl> — its cost in USD (0 when absent). Always one
+# line: jq prints its 0 for a missing file and then fails, so a `|| echo 0`
+# after it gave two, and add_cost then had no number to add.
+result_cost() {
+  local c
+  [ -s "$1" ] && c="$(jq -rs '[.[] | select(.type == "result")] | last | .total_cost_usd // 0' "$1" 2>/dev/null)" || c=0
+  printf '%s\n' "${c:-0}" | tail -n 1
+}
 
 # user_message <text> [image.png] — one stream-json user message on stdout.
 user_message() {

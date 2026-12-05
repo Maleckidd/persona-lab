@@ -142,7 +142,7 @@ run_persona() {
 
   while [ "$step" -lt "$max_steps" ]; do
     step=$((step + 1))
-    local sid shot hints notes prompt reply json action did rc c t_start t_reply think allow calls act
+    local sid shot hints notes prompt reply json action did rc c t_start t_reply think allow calls act chars typed
     sid="$(printf 'shot-%03d' "$step")"
     shot="$out/shots/$sid.png"
     t_start="$(date +%s)"
@@ -222,24 +222,37 @@ Reply with one JSON object only."
       continue
     fi
     bad=0
-    normalize_need_no "$n_needs" <<<"$json" >"$out/steps/$sid.json"
+    # The step file: the reply with its need_no checked, and friction checked
+    # the same way (lib/funnel.sh); a wrong value costs no turn.
+    normalize_need_no "$n_needs" <<<"$json" | normalize_friction >"$out/steps/$sid.json"
     action="$(jq -c .action <<<"$json")"
 
     if persona_avoids "$persona" "$(jq -r .type <<<"$action")"; then
       did="tego gestu nie używasz ($(jq -r .type <<<"$action")) — zrób to, co ta osoba zrobiłaby naprawdę"
       rc=1
     else
-      did="$(perform_action "$action")"
+      did="$(TYPED_CHECK_FILE="$out/steps/$sid.typed.txt" perform_action "$action")"
       rc=$?
     fi
-    # Typing is paced like a person's, so a long text legitimately takes long:
-    # the allowance grows with the device calls it takes.
+    # Typing with keys is paced like a person's, a word per call, and through
+    # the IME a line goes in as one commit; either way a long text legitimately
+    # takes long, so the allowance grows with the device calls it takes. The
+    # driver's read-back of the field (ok, mismatch, unknown; "-" for none)
+    # and the characters typed go next to it.
     calls=0
-    [ "$(jq -r .type <<<"$action")" != type ] || calls="$(type_calls "$(jq -r '.text // ""' <<<"$action")")"
+    chars=0
+    if [ "$(jq -r .type <<<"$action")" = type ]; then
+      calls="$(type_calls "$(jq -r '.text // ""' <<<"$action")" "${ANDROID_TYPING:-keys}")"
+      chars="$(jq -r '.text // "" | tostring | length' <<<"$action")"
+    fi
+    typed="$(head -n 1 "$out/steps/$sid.typed.txt" 2>/dev/null)"
+    typed="${typed:--}"
     allow=$((calls * TYPE_CALL_SECONDS))
     act=$(($(date +%s) - t_reply))
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sid" "$t_start" "$think" "$act" "$allow" "$calls" >>"$out/steps/timing.tsv"
-    if [ "$calls" -ge "$TYPE_SLOW_MIN_CALLS" ] && [ "$act" -gt "$allow" ] && [ "$act" -le $((STALL_SECONDS + allow)) ]; then
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$sid" "$t_start" "$think" "$act" "$allow" "$calls" "$chars" "$typed" >>"$out/steps/timing.tsv"
+    if [ "$typed" = mismatch ]; then
+      log "WARNING: $sid: the field does not hold the text that was typed — rig typing_mismatch, the run is marked as tainted"
+    elif [ "$typed" != ok ] && [ "$calls" -ge "$TYPE_SLOW_MIN_CALLS" ] && [ "$act" -gt "$allow" ] && [ "$act" -le $((STALL_SECONDS + allow)) ]; then
       log "WARNING: $sid typed $calls words and lines in ${act}s — too slow to trust the text, the run is marked as tainted"
     fi
     printf '%s\t%s\t%s\t%s\n' "$sid" "$(date +%H:%M:%S)" "$action" "$did" >>"$out/actions.log"
@@ -274,7 +287,7 @@ Reply with one JSON object only."
     (capture_state after "$state" "$lang") >"$out/state.md" 2>"$out/steps/capture-after.log" ||
       log "WARNING: capture_state failed for $id run $run_no — see $out/steps/capture-after.log"
   fi
-  device_profile_restore || log "WARNING: could not restore the device's font scale and theme — the next run retries"
+  device_profile_restore || log "WARNING: could not restore the device's font scale and theme, or its keyboard — the next run retries"
   video_compact "$out/video.webm" "$out/video.mp4"
 
   # --- the persona's report ---
@@ -307,6 +320,10 @@ Reply with one JSON object only."
         log "WARNING: the outcome judge gave no usable answer for $id run $run_no"
         judge_json="null"
       }
+      # What the person believes, from their own report: a separate call that is
+      # never shown the app, after the judge, which is never shown the report.
+      judge_json="$(report_claims "$persona" "$out" "$outcome" "$judge_json")"
+      cost="$(add_cost "$cost" "$(result_cost "$out/steps/claims.jsonl")")"
     fi
   fi
   outcome_verdict "$expect_json" "$judge_json" "$outcome" >"$out/outcome.json"
@@ -326,6 +343,7 @@ Reply with one JSON object only."
       outcome: $outcome, outcome_reason: $reason, cost_usd: $cost, seconds: $secs,
       rejected_findings: $rejected,
       verified: $verdict[0].verified, self_report: $verdict[0].self_report,
+      claims_source: $verdict[0].claims_source,
       tainted: (($taint | length) > 0 or $outcome == "error"), taint: $taint}' >"$out/summary.json"
   write_run_funnel "$out"
   log "■ $id (run $run_no): $outcome after $step steps, verified: $(jq -r .verified "$out/outcome.json")$(

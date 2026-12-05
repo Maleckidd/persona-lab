@@ -70,6 +70,43 @@ the session. Every file the browser downloads is saved in
 The optional `state_ready` hook runs after the last cold restart, for
 anything that restart would lose, like a share intent.
 
+## Typing on Android (`ANDROID_TYPING`)
+
+How a persona's text reaches the phone. It means nothing on web, where every
+character is typed anyway.
+
+- `keys` (the default): `adb shell input text`, one word per call with a
+  pause, roughly at a fast human pace. It cannot type non-ASCII characters:
+  Polish letters lose their accents, and the persona and the judge are told
+  so, so neither reports it as the app's fault.
+- `ime`: through [ADBKeyBoard](https://github.com/senzhk/ADBKeyBoard), one
+  base64 commit per line and an Enter key event per line break. Every
+  character arrives, accents included, and the persona and the judge are told
+  that instead.
+
+For `ime`, install ADBKeyBoard on the device yourself, once:
+`adb -s <serial> install keyboardservice-debug.apk`, with the APK from the
+project's GitHub releases, `v2.5-dev` or later. Not the `ADBKeyboard.apk` at
+the root of its repository: that older build registers its receiver only once
+its keyboard is shown on screen, which never happens on an emulator with a
+hardware keyboard, so every commit is dropped without an error. Both builds
+call themselves version 2.0, so the engine cannot tell them apart; with the
+old one every typing turn comes out a `typing_mismatch`. The preflight stops
+the session when ADBKeyBoard is missing, and enables it (enabled is not
+selected: the phone keeps its own keyboard).
+
+The engine switches the system keyboard to ADBKeyBoard only around a type
+action and back right after it, so the screenshots show the phone's own
+keyboard. The device's own keyboard is kept meanwhile in
+`.device-ime-<serial>` in `RUNS_DIR`; it is put back on any exit a shell can
+trap and, after a `kill -9`, at the start of the next session, which says so.
+
+In both modes the engine reads the focused field back after every typing
+turn. A field that does not hold the text that was sent is a rig incident,
+`typing_mismatch`: the run is marked `tainted`, the persona's note on that
+turn ends with `[rig]`, and a need lost around it is `rig?` in the funnel.
+`steps/shot-NNN.typed.txt` holds what was sent and what the field showed.
+
 
 ## Funnel stages (optional)
 
@@ -110,11 +147,39 @@ The stages count runs, not needs: `funnel.md` gets a table of how many
 personas and runs reached each stage and where they stopped. Runs recorded
 before the screen texts were saved are counted apart.
 
+## Screen names (optional)
+
+Every session counts the persona's friction by screen
+([how-it-works.md](how-it-works.md#the-funnel)). A screen is keyed by its
+title as the engine reads it from the screen texts. One screen can come out
+under several titles (the app in two languages, a title that changes with
+state). `<config>/screens.json` gives them one name:
+
+```json
+[
+  {"id": "editor", "label": "Note editor",
+   "pattern": "^(New note|Nowa notatka|Edit note)$"},
+  {"id": "list", "label": "Notes list", "pattern": "^(My notes|Moje notatki)$"}
+]
+```
+
+- A pattern is a regular expression matched, whatever the case, against the
+  title alone (not the hint line): `^` and `$` anchor the whole title. The
+  first entry that matches wins. A title no entry matches keeps its own text.
+- `FUNNEL_SCREENS_FILE` in `config.sh` points to another file. The file is
+  checked at the start like `funnel-stages.json`: a missing or duplicated
+  id, or a missing or broken pattern, stops the session, naming the entry.
+- The engine only reads this file; it belongs to the app's config, and
+  adding it to an app's repository is the app owner's decision.
+
 
 ## Replacing the engine's prompts
 
 A study of another *kind* can replace the instructions too. A file in
 `<config>/prompts/` wins over the engine's prompt of the same name (`persona.md`,
-`report.md`, `synthesis.md`, `generator.md`), and `EVIDENCE_SECTIONS` names the
-report headings whose bullets need a screenshot.
+`report.md`, `synthesis.md`, `generator.md`, `claims.md`), and `EVIDENCE_SECTIONS` names the
+report headings whose bullets need a screenshot. `CLAIMS_SECTION` names the
+report heading the claims reader reads to learn what the persona believes it
+achieved (`Jak poszło|How it went` by default); a `report.md` override with
+another first heading must set it.
 

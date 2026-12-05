@@ -38,11 +38,13 @@
 #                                DEV_H (device px), SCALE (device px per
 #                                screenshot px, %.6f), SHOT_HEIGHT (at SHOT_WIDTH)
 #   device_name                  how the logs name the device
-#   device_profile_recover       restores a profile a killed session left behind,
-#                                or dies
+#   device_profile_recover       restores a profile a killed session left behind
+#                                (on Android also the keyboard a type action
+#                                switched), or dies
 #   device_profile_apply <font_scale> <dark:true|false>
 #   device_profile_restore       safe at any time; no device call when nothing
-#                                is kept
+#                                is kept (on Android also the keyboard a type
+#                                action switched)
 #   app_install                  installs the configured build, if any; dies
 #                                unless the app is there afterwards
 #   app_version                  prints the app's version; never dies
@@ -53,7 +55,10 @@
 #                                px; nothing with UI_HINTS=none; never developer
 #                                identifiers
 #   perform_action <json>        prints what was done; 0 done, 1 invalid,
-#                                2 done/give_up
+#                                2 done/give_up; for a type action it may write
+#                                a read-back to $TYPED_CHECK_FILE when that is
+#                                set: first line ok | mismatch | unknown
+#                                (Android does; web does not)
 #   video_start <out.webm>       never fails the run; VIDEO_RECORDING=1 while
 #                                recording
 #   video_stop                   clears VIDEO_RECORDING

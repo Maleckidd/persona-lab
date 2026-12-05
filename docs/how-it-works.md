@@ -20,8 +20,9 @@ A session step by step. The outcome check has its own page
    theme → the persona's device profile (font scale, dark mode) → the app's
    state is read → video starts → the loop → video stops → the app's state is
    read again, under the same profile → the device's own profile is put back →
-   the persona writes its report → the engine checks its evidence, the outcome
-   and the rig (below), and counts the run's funnel (below). The device's own
+   the persona writes its report → the engine checks its evidence, the outcome,
+   what the report says the persona believes, and the rig (below), and counts
+   the run's funnel (below). The device's own
    font scale and theme are kept in `runs/.device-profile-<serial>` while a
    persona's are on; a session that was killed leaves the file behind, and the
    next one restores from it first.
@@ -76,13 +77,18 @@ Developer identifiers never reach the persona: from the UI dump only visible
 text and bounds survive (`resource-id`/testID, class and package are dropped).
 `UI_HINTS=full` also passes accessibility labels — what a screen-reader user
 hears. That's off by default, because a sighted user can't read an icon's
-label and passing it would hide "what does this icon do?" problems.
+label and passing it would hide "what does this icon do?" problems. For the
+same reason, on the web the word an icon font draws as a picture (Material
+Icons' `shopping_cart`, `menu`) is no visible text either.
 `UI_HINTS=none` leaves the screenshot alone.
 
 Limits the persona is told about, so it does not report them as app bugs:
-typing goes through `adb shell input text`, which can't do Polish
-diacritics (they are typed without accents); the rig can't take photos or
-switch apps.
+with `ANDROID_TYPING=keys` (the default) typing goes through `adb shell input
+text`, which can't do Polish diacritics (they are typed without accents), and
+the persona is told so; with `ANDROID_TYPING=ime` it goes through ADBKeyBoard,
+which types every character, and the persona is told that instead
+([writing-a-config.md](writing-a-config.md#typing-on-android-android_typing)).
+The rig can't take photos or switch apps.
 
 
 ## What the engine does not take on trust: the rig
@@ -104,16 +110,26 @@ both failed attempts are among its suspect steps. The engine also starts
 neither stops the sleep of a closed lid.
 
 Two more incidents come from a session that ran through a night with the lid
-closed. Typing goes in one device call per word and per line break, and a
-typing turn that averages more than `TYPE_CALL_SECONDS` (5) a call is marked
+closed. Typing goes in one device call per word and per line break (one per
+line and line break through the IME), and a typing turn that averages more than `TYPE_CALL_SECONDS` (5) a call is marked
 `slow_typing`: at 5.8 s a call the emulator lost letters in the middle of
 words, at up to 4.6 s ten long texts arrived whole. And a run that starts
 within three minutes of a stall in the run before it is marked `after_stall`
 as a whole, because its own setup takes longer than the window in which turns
 would be suspect. That session had a run begin four seconds after the host
 woke up and meet an app that stopped responding; the same step worked in the
-next run. The time after the last turn (end state, report, judge) is recorded
+next run. The time after the last turn (end state, report, judge, claims) is recorded
 too. It used to be invisible: two hours of sleep there left no trace.
+
+After every typing turn, in both typing modes, the engine also reads the
+field that has focus back from the UI dump. A field that does not hold the
+text that was sent is a `typing_mismatch`, whatever the pace, and the
+persona's note on that turn ends with `[rig]`, saying the field may not show
+the text because of the rig. "Cannot tell" raises nothing: no focused text
+field, a password field, a dump that failed, or several lines whose last one
+is already gone because an Enter submitted the field or moved on. Then
+`slow_typing` still applies. A read-back that saw the field, whole or not,
+leaves no room for it: a slow turn whose text arrived whole is no incident.
 
 ## What the engine does not take on trust: the gestures
 
@@ -135,7 +151,12 @@ and every reply labels the step with `need_no`: the number of the need it is
 working on, or 0 when it is only looking around. The engine checks the value
 and stores it in `steps/shot-NNN.json`; anything that is not 0..N (a quoted
 number counts) is stored as `null`, an unknown step. A wrong label costs no
-turn and is not asked again. Every screenshot also gets
+turn and is not asked again. Every reply also says `friction`: true when
+something on that screen confused, annoyed, slowed the persona down or
+blocked it this turn. It is stored as true, false or `null` (anything else;
+a quoted true or false counts), and a wrong value costs no turn. `surprise`
+is not counted: in the first real session most surprises were praise.
+Every screenshot also gets
 `steps/shot-NNN.hints.txt`: the texts the persona was given with it (the
 browser's notes, then the visible texts), exactly as given, without the
 heading. An empty file means the persona got no texts on that screen.
@@ -150,30 +171,46 @@ skipped. Per need:
   (steps with a `surprise`).
 - `stage`, the furthest one reached: `confirmed` when the judge's verdict is
   `met`; else `not_started` when no step had the need's number; else `claimed`
-  when the judge says the person believed it done; else `started`. The judge
-  calls a need nobody mentioned `claimed`, so a claim only counts for a need
-  that was worked on. `verdict` and `claimed` are kept next to the stage. In
-  a run that ended `limit` or `error` the persona declared nothing, and the
-  judge then calls every need `claimed` by default; that is not the person's
-  belief, so the funnel sets `claimed` to `null` for every need of such a run.
-  None of its needs is `claimed`, lost `believed_done` or flagged
-  `underclaimed`; the judge's `verdict` is kept.
+  when the person believed it done (`claimed` in `outcome.json`: read from the
+  persona's report, or the judge's when it could not be,
+  [outcome-check.md](outcome-check.md)); else `started`. A need nobody
+  mentioned is `claimed` by default in a `done` run (by the judge, or by the
+  claims rule), so a claim only counts for a need that was worked on.
+  `verdict` and `claimed` are kept next to the stage. With the judge's claims
+  (`claims_source` not `"report"`), in a run that ended `limit` or `error` the
+  persona declared nothing, and the judge then calls every need `claimed` by
+  default; that is not the person's belief, so the funnel sets `claimed` to
+  `null` for every need of such a run. None of its needs is `claimed`, lost
+  `believed_done` or flagged `underclaimed`; the judge's `verdict` is kept.
+  With the claims from the report they stand in every run: a `limit` run whose
+  report says "I saved it" has that need `claimed`, and it can be lost
+  `believed_done`.
 - `loss`, for every stage below `confirmed`: `at`, the last screenshot of the
-  need's last stretch, and `how` — `never_started`; `switched` (the persona
-  moved to another need and did not come back); `gave_up`, `limit` or `error`
-  (the run ended that way inside the need's last stretch; `done` there, with
-  the judge saying the person did not believe it, is `gave_up`);
+  need's last stretch; `left_at`, the first screenshot after the need's last
+  stretch that has a step file, whatever need it was labelled with (another
+  need, 0 or unknown): the screen the persona's last action for the need led to,
+  on which it moved on. A turn whose reply was not valid JSON left no step file
+  and performed nothing, so it is skipped: the next turn saw the same screen.
+  `left_at` is `null` for a need never started, in an untracked run, and when
+  the run ended inside the need's last stretch (steps labelled 0 at the very end
+  do not move it); the decision was then made on `at`. And `how` —
+  `never_started`; `switched` (the persona moved to another need and did not
+  come back); `gave_up`, `limit` or `error` (the run ended that way inside the
+  need's last stretch; `done` there, with the judge saying the person did not
+  believe it, is `gave_up`);
   `believed_done` (claimed, and the verdict is `partly` or `not_met`); or
   `unknown`. The run ended inside a need's stretch when its last step with a
   need number (1 or more) was for that need: steps labelled 0 at the very end,
   such as a final reply that only says goodbye, do not move it.
 - `rig: true` with a `rig_reason` when the loss fell on a rig incident. The
   first of these that holds gives the reason: the run started right after a
-  stall (`after_stall`); `at` is among a stall's or a slow typing's
-  `suspect_steps` (`stall`, `slow_typing`); a slow typing's suspect step lies
-  inside any of the need's stretches (`slow_typing`: letters typed for the
-  need may be lost, so the judge may have read a corrupted text; a stall
-  inside a stretch does not count, since it does not corrupt earlier work); a
+  stall (`after_stall`); `at` or `left_at` is among a stall's, a slow
+  typing's or a typing mismatch's `suspect_steps` (`stall`, `slow_typing`,
+  `typing_mismatch`); a slow typing's or a typing mismatch's suspect step lies
+  inside any of the need's stretches (`slow_typing`, `typing_mismatch`:
+  letters typed for the need may be lost, so the judge may have read a
+  corrupted text; a stall inside a stretch does not count, since it does not
+  corrupt earlier work); a
   technical error ended the run (`error`: every loss of that run, not only the
   need the error broke into). None of them counts as a loss of the app.
 - `flags: ["underclaimed"]` when the verdict is `met` and the person did not
@@ -183,10 +220,10 @@ A run with no `need_no` in any step file is `tracked: false`: a run recorded
 before the funnel, and also a new run that ended before any valid reply (every
 reply unreadable), which has no step file at all. Where its needs were worked
 on is not known, so its stretches, `steps`, `failed_actions`, `surprises`,
-`unknown_steps` and `browsing_steps` are `null`, not empty, and every `at` is
-`null`. Only the judge says anything there: a need is `confirmed` when the
-verdict is `met`, `claimed` when the judge says the person believed it done
-(never in a `limit` or `error` run, as above), and `unknown` otherwise,
+`unknown_steps` and `browsing_steps` are `null`, not empty, and every `at` and
+`left_at` is `null`. Only the judge says anything there: a need is `confirmed` when the
+verdict is `met`, `claimed` when the person believed it done (in a `limit`
+or `error` run only with claims from the report, as above), and `unknown` otherwise,
 whatever the verdict (`partly`, `not_met`, `unverifiable`, or none). Without
 a judge (`judged: false`) a tracked run that ended `done` inside a need's
 stretch is lost how `unknown`: nothing says whether the person believed it.
@@ -198,13 +235,32 @@ which screenshot: a stage is reached at the first screenshot with a screen-text
 line its pattern matches. `flow` is `null` without stages, and `"unknown"` for
 a run that saved no screen texts.
 
+**Friction by screen.** `funnel.json` lists the steps with friction
+(`friction.steps`: `sid`, `screen`, `label`, `title`, `rig`, `rig_reason`,
+`quote`) and the steps whose friction is unknown (`friction.unknown_steps`).
+A run with no `friction` in any step file has `friction: null`. A step's
+screen is its title: the top-most visible text with a letter whose top edge
+lies in the top 15% of the screenshot (the height read from the PNG), or in
+the top 30% when there is none, passing over text the person typed in earlier
+steps or was given in its materials, compared with case, punctuation and
+Polish diacritics ignored, unless nothing else is there. It also passes over
+the session's header bar: the texts in the top 30% that are on at least 60% of
+all the session's screens (a web app's name, its account and basket buttons),
+counted when `funnel.md` is written. A count or a price, with no letter, is
+never a title. With a `screens.json` in the config
+([writing-a-config.md](writing-a-config.md#screen-names-optional)) a title
+is mapped to the config's name for the screen. Friction on a rig incident's
+suspect step, or on the step right after a slow or mismatched typing, is
+counted under `rig?`. `funnel.md` ranks the screens by personas, then runs,
+with one quote per persona and screen (its `surprise`, else its `do`).
+
 **Per session: `funnel.md`.** Next to `synthesis.md`, built by `jq` from the
 runs' `funnel.json` before the synthesis, which reads it: needs by stage
 (personas first, then runs, no percentages; skipped runs as `skipped`), the
-app's losses with a link to the `at` screenshot and to the clip, the rig
+app's losses with a link to the `at` and `left_at` screenshots and to the clip, the rig
 incidents counted apart and not as losses of the app, the underclaimed needs,
-and the flow stages when there are any. A run directory without
-`summary.json` (a session cut short inside it) is named there and not
+friction by screen, and the flow stages when there are any. A run directory
+without `summary.json` (a session cut short inside it) is named there and not
 counted. `--synthesize-only` rewrites it, so an older session gets one too.
 With `SYNTHESIS_SCOPE` the synthesis reads a snapshot that leaves out
 `*.mp4`, so in the snapshot's copy of `funnel.md` a clip link to a
@@ -220,8 +276,10 @@ A persona has its own patience budget (`patience.max_steps`,
 `max_failed_attempts`) and is told to give up like the real person would. On
 top of that `MAX_STEPS` is a hard cap per run, and every model call has
 `--max-budget-usd`. Each turn is a stateless call (screenshot + compact notes),
-so cost per turn stays flat instead of growing with history. The cost of every
-run is in its `summary.json` (with a subscription login it's a notional figure).
+so cost per turn stays flat instead of growing with history. A judged run adds
+one short claims call (haiku by default, `MODEL_CLAIMS`) that reads one
+paragraph of the report. The cost of every run is in its `summary.json` (with a
+subscription login it's a notional figure).
 
 
 ## Output
@@ -240,24 +298,32 @@ runs/<session-id>/
                                  Playwright's screencast of the page)
     video.mp4                    the same with the waiting cut down (still frames dropped)
     actions.log, summary.json    raw actions; outcome, steps, cost, time, and the engine's checks:
-                                 verified, self_report, tainted, taint
+                                 verified, self_report, claims_source, tainted, taint
     state-before.md, state.md    what was stored in the app before and after the run
     state-new.md                 the lines the run added: what the persona really did
     outcome.json                 per need: met / partly / not_met / unverifiable, with a quote;
+                                 claimed, with claimed_quote, and claims_source (report or judge);
                                  the result of each "expect" pattern
-    funnel.json                  per need: its stage, its stretches of steps, and where it was lost
-    steps/                       per-turn prompts and transcripts, timing.tsv (debugging);
-                                 shot-NNN.json, the persona's reply with its need_no;
-                                 shot-NNN.hints.txt, the screen texts the persona was given
+    funnel.json                  per need: its stage, its stretches of steps, and where it was lost;
+                                 and the steps with friction, by screen
+    steps/                       per-turn prompts and transcripts (debugging); timing.tsv, the
+                                 time of each turn with its device calls, the characters typed
+                                 and the field's read-back (ok, mismatch, unknown, - for none);
+                                 judge-system.md, judge.jsonl, claims-system.md, claims.jsonl;
+                                 shot-NNN.json, the persona's reply with its need_no and friction;
+                                 shot-NNN.hints.txt, the screen texts the persona was given;
+                                 shot-NNN.typed.txt, the read-back of a typing turn on Android
+                                 (the verdict, the method, what was sent, what the field held)
   summary.json                   all runs
-  funnel.md                      needs by stage, where they were lost, rig incidents apart
+  funnel.md                      needs by stage, where they were lost, rig incidents apart,
+                                 friction by screen
   synthesis.md                   the combined report, findings tagged with their ledger ids
   findings.json                  this session's findings as the ledger took them
   seeded-score.md, .json         recall on planted defects (sessions run with --seeded)
 ```
 
-The outcome check adds two reads of the app's state and one model call (the
-judge) to every run. A read is slow because each look at the screen is a UI
+The outcome check adds two reads of the app's state and two model calls (the
+judge, and the short claims call) to every run. A read is slow because each look at the screen is a UI
 dump of 3–4 seconds: on KeepTaste's demo library one read takes a little over
 three minutes (about 200 s measured on 2026-11-12, 50 s of it the four
 cookbooks), so a run in that state is six to seven minutes longer than without
