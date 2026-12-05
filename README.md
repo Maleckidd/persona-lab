@@ -95,7 +95,9 @@ For an Android app it needs macOS, `adb` with an emulator, `jq`, `perl`,
 `python3`, `ffmpeg`, and the `claude` CLI authenticated for non-interactive
 use; for a web app, node, curl and Playwright's Chromium instead of `adb`, the
 emulator and `python3`
-([requirements](docs/how-it-works.md#requirements)). A full session on the
+([requirements](docs/how-it-works.md#requirements)).
+[docs/usage.md](docs/usage.md) starts from what you want to find out and gives
+the command for it, then lists every option. A full session on the
 example app cost $6.61, and $6.68 the second time with the personas reused;
 each needed about 2 h of runs, and the wall clock was 14.5 h and 3 h
 ([why](docs/limitations.md#cost-time-and-platform)). A smoke run has
@@ -118,6 +120,7 @@ model.
 
 | | |
 |---|---|
+| [docs/usage.md](docs/usage.md) | use cases with their commands, and every option, setting and config file in one place |
 | [docs/limitations.md](docs/limitations.md) | what this does badly, and what has not been measured |
 | [docs/where-this-fits.md](docs/where-this-fits.md) | what this is for next to unit and end-to-end tests, and what it is not for |
 | [docs/how-it-works.md](docs/how-it-works.md) | the session step by step, the turn loop, isolation, the rig checks, the output tree, requirements |
