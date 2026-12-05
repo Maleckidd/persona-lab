@@ -336,6 +336,13 @@ wins over the environment.
 | `CLAUDE_BIN` | the `claude` CLI to use (also settable in `config.sh`); default: the one on PATH, else the one bundled with the Claude desktop app |
 | `SELFTEST_SKIP_BROWSER` | `1`: the selftest skips the Playwright tests |
 
+The variables a host Claude Code session exports to the processes it starts
+(`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_EFFORT` and the like) are
+dropped from every model call, so a session started from inside Claude Code,
+the desktop app included, is the same as one started from a terminal. The
+user's authentication and CLI settings are kept. The list is
+`CLAUDE_HOST_ENV_RE` in `engine/lib/common.sh`.
+
 ## The hooks in `config.sh`
 
 | Hook | Required | What |
