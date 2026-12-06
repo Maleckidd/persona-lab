@@ -317,6 +317,7 @@ wins over the environment.
 | Setting | Default | What |
 |---|---|---|
 | `MODEL_PERSONA` | `sonnet` | the persona's turns and report |
+| `MODEL_PERSONA_LOW_TECH` | empty | the turns and report of a persona with `tech_level: "low"` and no `model` of its own |
 | `MODEL_GENERATOR` | `opus` | the persona generator |
 | `MODEL_SYNTHESIS` | `opus` | the synthesis and the desk research |
 | `MODEL_JUDGE` | `MODEL_PERSONA` | the outcome judge |
@@ -331,6 +332,13 @@ wins over the environment.
 An alias (`sonnet`) resolves to whatever model it points at that day, and the
 session does not record which ([limitations.md](limitations.md#a-session-records-the-model-alias-not-the-model)).
 To compare sessions over time, pin full model ids (`MODEL_PERSONA=claude-sonnet-5-5`).
+
+A persona's model is, in this order: its own `model` field in `personas.json`,
+then `MODEL_PERSONA_LOW_TECH` if it has `tech_level: "low"`, then
+`MODEL_PERSONA`. `summary.json` records it per run (`model`) and the log names
+it at each run's start. The generator never picks a model: a generated persona
+has none, so the two settings decide. The judge stays on `MODEL_JUDGE`, which
+defaults to `MODEL_PERSONA`, not to the persona's own model.
 What one comparison of persona models showed, and what it cost, is in
 [limitations.md](limitations.md#the-persona-model-was-compared-once).
 
@@ -420,7 +428,7 @@ The helpers they can call (`app_stop`, `app_clear`, `app_start`,
 ### A hand-written persona
 
 `personas.json` is `{"personas": [ … ]}`, one object per persona. A persona
-sees every field except `expect` and `avoids`:
+sees every field except `expect`, `avoids` and `model`:
 
 ```json
 {
@@ -444,6 +452,9 @@ sees every field except `expect` and `avoids`:
 ```
 
 `start_state` must be one of `STATES` and `language` one of `APP_LANGUAGES`.
+An optional `"model": "opus"` runs this persona's turns and report on that
+model ([Models and budgets](#models-and-budgets)); like `expect` and `avoids`,
+the persona never sees it.
 `expect` patterns (`matches` or `lacks`) are checked by the engine against
 what the session added to the end state, with no model. `avoids` lists
 gestures this person never makes, and the engine refuses them. The full

@@ -697,6 +697,12 @@ What it showed, and what it did not:
   eight judged runs. Nine runs per model and one app: a difference of one or
   two runs is noise.
 
+Since then a persona can have its own model (`"model"` in `personas.json`),
+and `MODEL_PERSONA_LOW_TECH` puts every low-tech persona on another one
+([usage.md](usage.md#models-and-budgets)). Whether that makes low-tech
+personas find more rests on this one comparison: one persona, one trap, three
+runs.
+
 ### No calibration against real users
 
 `examples/keeptaste/config/calibration/real-testers.md` holds template lines. Simulated personas
@@ -710,13 +716,15 @@ model can see in a screenshot.
 
 The config names models by alias: `MODEL_PERSONA=sonnet`,
 `MODEL_GENERATOR=opus`, `MODEL_SYNTHESIS=opus`, `MODEL_CLAIMS=haiku`
-(`engine/templates/config.sh:114-119`), and by default the judge and the scorer
+(`engine/templates/config.sh:117-124`), and by default the judge and the scorer
 inherit them. The CLI resolves an alias to whatever model it points at that day, and
 the CLI is whichever `claude` is on `PATH`, else the newest copy bundled with
-the desktop app (`engine/lib/common.sh:253`). The session's `summary.json`
+the desktop app (`engine/lib/common.sh:271`). The session's `summary.json`
 records `session`, `app`, `version`, `engine` and `runs`
-(`engine/run.sh:333-335`): the engine commit, but no model and no CLI version.
-`isolation.md` names the persona alias and the CLI version, and the raw
+(`engine/run.sh:405`): the engine commit, but no CLI version. Each run there
+records its persona's model as the config or the persona named it (`model`),
+an alias stays an alias. `isolation.md` names the persona alias and the CLI
+version, and the raw
 transcripts a session keeps (`*.jsonl`) open with the resolved model, but the
 engine reads neither back, and `sample/` publishes no transcripts. Found by
 reading the code against a kept session.

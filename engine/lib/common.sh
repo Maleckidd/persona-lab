@@ -68,6 +68,7 @@ load_config() {
   RUNS_PER_PERSONA="${RUNS_PER_PERSONA:-2}"
   MAX_STEPS="${MAX_STEPS:-40}"
   MODEL_PERSONA="${MODEL_PERSONA:-sonnet}"
+  MODEL_PERSONA_LOW_TECH="${MODEL_PERSONA_LOW_TECH:-}" # for personas with tech_level "low" (persona_model)
   MODEL_GENERATOR="${MODEL_GENERATOR:-opus}"
   MODEL_SYNTHESIS="${MODEL_SYNTHESIS:-opus}"
   MAX_BUDGET_PER_CALL="${MAX_BUDGET_PER_CALL:-1.00}"
@@ -509,3 +510,31 @@ extract_json() {
 
 # add_cost <a> <b>
 add_cost() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.4f", a + b }'; }
+
+# persona_model <persona-json> — the model of this persona's turns and report:
+# its own "model" field, else MODEL_PERSONA_LOW_TECH for a persona whose
+# tech_level is "low" (a more capable model plays a less capable person as
+# more capable than written), else MODEL_PERSONA.
+persona_model() {
+  jq -r --arg base "$MODEL_PERSONA" --arg low "${MODEL_PERSONA_LOW_TECH:-}" '
+    if (.model | type) == "string" and .model != "" then .model
+    elif .tech_level == "low" and $low != "" then $low
+    else $base end' <<<"$1"
+}
+
+# valid_model_id <id> — 0 when it can be a model alias or id (letters, digits,
+# . _ : - and the brackets of a context suffix), nothing a shell or the CLI
+# could read as something else.
+valid_model_id() {
+  case "$1" in "" | -* | *[!A-Za-z0-9._:\[\]-]*) return 1 ;; esac
+}
+
+# bad_persona_models <personas.json> — one "id: model" line per persona whose
+# model (persona_model) is not a valid id; empty when all are.
+bad_persona_models() {
+  local p m
+  while IFS= read -r p; do
+    m="$(persona_model "$p")"
+    valid_model_id "$m" || printf '%s: %s\n' "$(jq -r .id <<<"$p")" "$m"
+  done < <(jq -c '.personas[]' "$1")
+}

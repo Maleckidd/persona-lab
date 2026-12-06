@@ -107,11 +107,16 @@ JUDGE_OUTCOME=1              # 0: no judge call (and no claims call); "expect" p
 #       checked by the engine against what the session added to the end state
 #   "avoids": ["long_press", "swipe"]
 #       gestures this person never makes; the engine refuses them
+#   "model": "opus"
+#       this persona's own model, for its turns and report (else MODEL_PERSONA,
+#       or MODEL_PERSONA_LOW_TECH for a low-tech one); the persona never sees it
 
 PERSONA_COUNT=5
 RUNS_PER_PERSONA=2
 MAX_STEPS=40
 MODEL_PERSONA=sonnet
+# MODEL_PERSONA_LOW_TECH=opus  # for personas with tech_level "low" and no "model" of their own:
+#                              # a more capable model plays a less capable person more faithfully
 MODEL_GENERATOR=opus
 MODEL_SYNTHESIS=opus
 MAX_BUDGET_PER_CALL=1.00

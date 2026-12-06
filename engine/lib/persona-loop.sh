@@ -225,7 +225,7 @@ Reply with one JSON object only."
 # run_persona <persona-json> <out-dir> <run-number>
 run_persona() {
   local persona="$1" out="$2" run_no="$3"
-  local id name lang state font dark max_steps
+  local id name lang state font dark max_steps model
   id="$(jq -r .id <<<"$persona")"
   name="$(jq -r .name <<<"$persona")"
   lang="$(jq -r .language <<<"$persona")"
@@ -235,12 +235,13 @@ run_persona() {
   # The persona's own patience budget is the hard cap (never above MAX_STEPS):
   # left to the model, a persona with patience 18 kept going to step 29.
   max_steps="$(jq -r --argjson cap "$MAX_STEPS" '[(.patience.max_steps // $cap), $cap] | min' <<<"$persona")"
+  model="$(persona_model "$persona")"
 
   local t_run_start
   t_run_start="$(date +%s)"
   mkdir -p "$out/shots" "$out/steps"
   printf '%s\n' "$persona" | jq . >"$out/persona.json"
-  log "▶ $id (run $run_no): $name — state=$state lang=$lang font=$font dark=$dark steps≤$max_steps"
+  log "▶ $id (run $run_no): $name — state=$state lang=$lang font=$font dark=$dark steps≤$max_steps model=$model"
 
   # --- environment ---
   # Reset first, at the device's own font and theme: a config's reset hook may
@@ -266,7 +267,8 @@ run_persona() {
     log "WARNING: could not put the app into state '$state' ($lang) — skipping $id run $run_no"
     device_profile_restore
     jq -n --arg id "$id" --arg name "$name" --argjson run "$run_no" --arg state "$state" --arg lang "$lang" \
-      '{id: $id, name: $name, run: $run, start_state: $state, language: $lang, steps: 0,
+      --arg model "$model" \
+      '{id: $id, name: $name, run: $run, start_state: $state, language: $lang, model: $model, steps: 0,
         outcome: "skipped", outcome_reason: "reset failed", cost_usd: 0, seconds: 0, rejected_findings: 0,
         verified: "none", self_report: "unknown", tainted: false, taint: []}' >"$out/summary.json"
     return 1
@@ -277,7 +279,7 @@ run_persona() {
   # numbers (need_no), which is what the funnel counts.
   local sys="$out/steps/system-prompt.md" n_needs
   n_needs="$(jq '[.needs[]?] | length' <<<"$persona")"
-  T_PERSONA="$(jq -r 'del(.id, .start_state, .device, .expect, .avoids) | to_entries | map(
+  T_PERSONA="$(jq -r 'del(.id, .start_state, .device, .expect, .avoids, .model) | to_entries | map(
       if .key == "needs" and (.value | type) == "array" and (.value | length) > 0 then
         "- **needs**:\n" + (.value | to_entries | map("  \(.key + 1). \(.value)") | join("\n"))
       else "- **\(.key)**: \(.value | if type == "string" then . else tojson end)" end) | join("\n")' <<<"$persona")" \
@@ -301,7 +303,7 @@ run_persona() {
   } >"$out/steps/timing.tsv"
 
   # The turns, on the persona's model, with nothing added to their prompts.
-  local turn_model="$MODEL_PERSONA" turn_note=""
+  local turn_model="$model" turn_note=""
   persona_turns
 
   sleep 1
@@ -330,7 +332,7 @@ run_persona() {
   T_OUTCOME="$outcome_text" T_HISTORY="$history" T_LANG="$lang" T_TITLE="$title" \
     render_template "$(prompt_file report.md)" >"$out/steps/report-prompt.md"
   user_message "$(cat "$out/steps/report-prompt.md")" |
-    isolated_claude "$MODEL_PERSONA" "$sys" "$out/steps/report.jsonl" >"$out/report.raw.md"
+    isolated_claude "$model" "$sys" "$out/steps/report.jsonl" >"$out/report.raw.md"
   cost="$(add_cost "$cost" "$(result_cost "$out/steps/report.jsonl")")"
 
   check_citations "$out/report.raw.md" "$out/shots" "$step" >"$out/report.md"
@@ -366,8 +368,8 @@ run_persona() {
     --argjson steps "$step" --arg outcome "$outcome" --arg reason "$outcome_reason" \
     --argjson cost "$cost" --argjson secs "$(($(date +%s) - started_at))" \
     --argjson rejected "$(grep -c '^- ' <(sed -n '/^## Odrzucone/,$p' "$out/report.md") || true)" \
-    --argjson taint "$taint" --slurpfile verdict "$out/outcome.json" \
-    '{id: $id, name: $name, run: $run, start_state: $state, language: $lang, steps: $steps,
+    --argjson taint "$taint" --slurpfile verdict "$out/outcome.json" --arg model "$model" \
+    '{id: $id, name: $name, run: $run, start_state: $state, language: $lang, model: $model, steps: $steps,
       outcome: $outcome, outcome_reason: $reason, cost_usd: $cost, seconds: $secs,
       rejected_findings: $rejected,
       verified: $verdict[0].verified, self_report: $verdict[0].self_report,

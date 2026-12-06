@@ -149,6 +149,11 @@ for f in "${FUNNEL_STAGES_FILE:-$CONFIG_DIR/funnel-stages.json}:stage" "${FUNNEL
   fi
 done
 
+for m in "$MODEL_PERSONA" ${MODEL_PERSONA_LOW_TECH:+"$MODEL_PERSONA_LOW_TECH"}; do
+  valid_model_id "$m" || fail "MODEL_PERSONA or MODEL_PERSONA_LOW_TECH is '$m': not a model alias or id"
+done
+[ -z "${MODEL_PERSONA_LOW_TECH:-}" ] || pass "personas with tech_level \"low\" run on $MODEL_PERSONA_LOW_TECH, the rest on $MODEL_PERSONA"
+
 for f in "$CONFIG_DIR"/*.json; do
   [ -f "$f" ] || continue
   jq -e 'type == "object" and (.personas | type) == "array"' "$f" >/dev/null 2>&1 || continue
@@ -168,6 +173,8 @@ for f in "$CONFIG_DIR"/*.json; do
     check_expectations "$p" /dev/null 2>/dev/null |
       jq -r --arg id "$(jq -r '.id // "?"' <<<"$p")" '.[] | select(.pass == null) | "\($id): the \(.kind) pattern \(.pattern) does not compile"'
   done)"
+  bad="$bad
+$(bad_persona_models "$f" | sed 's/: /: model /; s/$/ is not a model alias or id/')"
   problems="$(printf '%s\n%s' "$problems" "$bad" | sed '/^$/d')"
   if [ -z "$problems" ]; then
     pass "$b: $(jq '.personas | length' "$f") hand-written personas, states and languages known"

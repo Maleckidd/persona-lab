@@ -143,6 +143,16 @@ resolve_claude
 # any: a bad file stops here, before anything runs.
 funnel_stages_load
 funnel_screens_load
+# The persona models, before anything paid runs: the config's, and a reused
+# personas file's own.
+for m in "$MODEL_PERSONA" ${MODEL_PERSONA_LOW_TECH:+"$MODEL_PERSONA_LOW_TECH"}; do
+  valid_model_id "$m" || die "not a model alias or id: MODEL_PERSONA or MODEL_PERSONA_LOW_TECH is '$m'"
+done
+if [ -n "$PERSONAS_FILE" ]; then
+  [ -f "$PERSONAS_FILE" ] || die "no such personas file: $PERSONAS_FILE"
+  BAD_MODELS="$(bad_persona_models "$PERSONAS_FILE")"
+  [ -z "$BAD_MODELS" ] || die "a persona's \"model\" is not a model alias or id: $(echo $BAD_MODELS)"
+fi
 
 # --- 6. synthesis (defined first so --synthesize-only can jump to it) ----------
 
@@ -363,13 +373,15 @@ $(cat "$CONFIG_DIR/personas.override.md")
     [ $attempt = 2 ] && die "persona generation failed — see $SESSION/generator.jsonl"
   done
   # Clamp what the generator may get wrong: unknown states/languages fall back
-  # to the first configured one, patience never exceeds the hard cap.
+  # to the first configured one, patience never exceeds the hard cap, and a
+  # generated persona never picks its own model (persona_model decides).
   jq --arg states "$STATES" --arg langs "$APP_LANGUAGES" --argjson max "$MAX_STEPS" '
     ($states | split(" ")) as $S | ($langs | split(" ")) as $L |
     .personas |= map(
       .start_state = (if (.start_state | IN($S[])) then .start_state else $S[0] end) |
       .language = (if (.language | IN($L[])) then .language else $L[0] end) |
       .patience.max_steps = ([(.patience.max_steps // $max), $max] | min) |
+      del(.model) |
       .device.font_scale = ([[(.device.font_scale // 1.0), 0.85] | max, 1.3] | min))
   ' "$SESSION/personas.raw.json" >"$SESSION/personas.json"
 fi
@@ -379,7 +391,7 @@ if [ -n "$ONLY" ]; then
   PERSONA_IDS="$(printf '%s\n' "$PERSONA_IDS" | grep -Fx -f <(tr ',' '\n' <<<"$ONLY") || true)"
   [ -n "$PERSONA_IDS" ] || die "--only $ONLY matched no persona (have: $(jq -r '[.personas[].id] | join(", ")' "$SESSION/personas.json"))"
 fi
-log "personas: $(echo $PERSONA_IDS) × $RUNS run(s)"
+log "personas: $(for id in $PERSONA_IDS; do printf '%s (%s) ' "$id" "$(persona_model "$(jq -c --arg id "$id" '.personas[] | select(.id == $id)' "$SESSION/personas.json")")"; done)× $RUNS run(s)"
 
 # --- 5. runs -------------------------------------------------------------------------------
 

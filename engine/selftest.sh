@@ -2949,6 +2949,38 @@ check "loop: a failed reset is a skipped run, with no model call" \
 check "loop: a failed reset leaves the device's profile alone" "$(on_device) $(calls_matching 'font_scale 1.3')" "1.0 no  0"
 check "loop: a skipped run has no funnel.json" "$([ -e "$R/funnel.json" ] && echo yes || echo no)" "no"
 
+# 4a. The persona's own model: its turns and its report run on it, the judge
+#     stays on MODEL_JUDGE, summary.json and the log name it, and the persona
+#     never sees the field. A low-tech persona with no model of its own runs
+#     on MODEL_PERSONA_LOW_TECH when the config sets one.
+printf '%s\n' '# Raport' '' '## Jak poszło' 'I wrote the note.' '' '## Problems' >"$T/dev/report"
+echo '{"needs": [{"need": "Write a note saying hello world", "verdict": "met", "claimed": true, "evidence": "hello world", "note": "ok"}]}' >"$T/dev/judge"
+loop_reset "$(turn '{"type": "done", "reason": "done"}')"
+R="$T/loop/pm/run-1"
+rc="$(loop_run "$(jq -c '. + {model: "claude-opus-5-5"}' <<<"$P1")" "$R" 1)"
+check "persona model: the turns and the report run on the persona's own model, the judge on MODEL_JUDGE" \
+  "$(sed -n '/^--model$/{n;p;}' "$T/dev/input-turn" "$T/dev/input-report" 2>/dev/null | sort -u | tr '\n' ' ')/ $(sed -n '/^--model$/{n;p;}' "$T/dev/input-judge" 2>/dev/null | head -n 1)" \
+  "claude-opus-5-5 / stub"
+check "persona model: summary.json and the run log name it; the persona never sees it" \
+  "$(jq -r .model "$R/summary.json") $(grep -c 'p1 (run 1).*model=claude-opus-5-5' "$T/loop/log") $(grep -c 'opus' "$R/steps/system-prompt.md" "$T/dev/turn-0.txt" | awk -F: '{s += $2} END {print s}')" \
+  "claude-opus-5-5 1 0"
+loop_reset "$(turn '{"type": "done", "reason": "done"}')"
+R="$T/loop/pm/run-2"
+rc="$(MODEL_PERSONA_LOW_TECH=careful-model loop_run "$(jq -c '. + {tech_level: "low"}' <<<"$P1")" "$R" 2)"
+check "persona model: a low-tech persona runs on MODEL_PERSONA_LOW_TECH" \
+  "$(sed -n '/^--model$/{n;p;}' "$T/dev/input-turn" "$T/dev/input-report" 2>/dev/null | sort -u | tr '\n' ' ')$(jq -r .model "$R/summary.json")" \
+  "careful-model careful-model"
+pm() { (MODEL_PERSONA=base MODEL_PERSONA_LOW_TECH="$2" persona_model "$1"); }
+check "persona_model: own model, else the low-tech model for a low-tech persona, else MODEL_PERSONA" \
+  "$(pm '{"model": "own", "tech_level": "low"}' low) $(pm '{"tech_level": "low"}' low) $(pm '{"tech_level": "medium"}' low) $(pm '{"tech_level": "low"}' '') $(pm '{"model": ""}' low)" \
+  "own low base base base"
+vm() { if valid_model_id "$1"; then printf 'y'; else printf 'n'; fi; }
+check "valid_model_id: aliases and ids pass; empty, an option, a space, a quote, a slash, a semicolon do not" \
+  "$(vm sonnet)$(vm claude-opus-5-5)$(vm 'claude-sonnet-5-5[1m]')$(vm '')$(vm --x)$(vm 'a b')$(vm "a'b")$(vm a/b)$(vm 'a;b')" "yyynnnnnn"
+printf '%s' '{"personas": [{"id": "a", "model": "opus"}, {"id": "b", "model": "x y"}, {"id": "c"}]}' >"$T/loop/pm.json"
+check "bad_persona_models: lists the persona with a bad model, and only it" \
+  "$(MODEL_PERSONA=sonnet bad_persona_models "$T/loop/pm.json" | tr '\n' '|')" "b: x y|"
+
 # 4b. The field does not hold what was typed: the turn's note says it may be
 #     the rig, the run is tainted (typing_mismatch), the loss is rig?. The
 #     report has a "how it went" part, so the claims reader is called (its
@@ -4071,6 +4103,13 @@ check "check-config: a brief still the template fails with load_config's own rea
 cc_cfg states 'STATES="fresh demo"'
 check "check-config: a state with no STATE_PERSONA_ fails, one with no STATE_DESC_ warns" \
   "$(cc states) $(grep -c '^FAIL  state demo: STATE_PERSONA_demo is empty' "$T/cc/states.out") $(grep -c '^WARN  state demo: STATE_DESC_demo is empty' "$T/cc/states.out")" "1 1 1"
+cc_cfg pmodel 'MODEL_PERSONA_LOW_TECH="bad model"'
+echo '{"personas": [{"id": "ann", "language": "en", "start_state": "fresh", "needs": ["Find the note"], "model": "a;b"}]}' >"$T/cc/app/persona-lab/pmodel/personas.json"
+check "check-config: a bad MODEL_PERSONA_LOW_TECH and a persona's bad model both fail" \
+  "$(cc pmodel) $(grep -c "^FAIL  MODEL_PERSONA or MODEL_PERSONA_LOW_TECH is 'bad model'" "$T/cc/pmodel.out") $(grep -c '^FAIL  personas.json: ann: model a;b is not a model alias or id' "$T/cc/pmodel.out")" "1 1 1"
+cc_cfg pmodelok 'MODEL_PERSONA_LOW_TECH=opus'
+check "check-config: a valid MODEL_PERSONA_LOW_TECH passes and says which personas use it" \
+  "$(cc pmodelok) $(grep -c '^PASS  personas with tech_level "low" run on opus, the rest on sonnet' "$T/cc/pmodelok.out")" "0 1"
 cc_cfg handstate 'STATES="fresh demo"' 'STATE_PERSONA_demo="Your notes are in it."'
 echo '{"personas": [{"id": "ann", "language": "en", "start_state": "demo", "needs": ["Find the note"]}]}' >"$T/cc/app/persona-lab/handstate/personas.json"
 check "check-config: a state only hand-written personas start in needs no STATE_DESC_" \
