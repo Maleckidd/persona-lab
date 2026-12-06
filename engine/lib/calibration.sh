@@ -85,7 +85,7 @@ $(seeded_evidence "$session")
 Reply with one JSON object only." |
     MAX_BUDGET_PER_CALL="$MAX_BUDGET_SYNTHESIS" isolated_claude "$MODEL_SCORER" "$sys" "$session/seeded-score.jsonl" | extract_json)"
   jq -e '.defects | type == "array"' <<<"${out:-null}" >/dev/null 2>&1 || {
-    log "WARNING: the scorer gave no usable answer — see $session/seeded-score.jsonl"
+    log "WARNING: the scorer gave no usable answer — see $session/seeded-score.jsonl; redo only the scoring with --score-only $session --seeded <manifest>"
     return 1
   }
   seeded_join "$out" "$manifest" '{"verdict": "missed", "runs": [], "quote": ""}' >"$session/seeded-score.json"

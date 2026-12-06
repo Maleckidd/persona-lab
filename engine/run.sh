@@ -191,7 +191,7 @@ Table: real-tester point | tester | caught by personas (tak/częściowo/nie) | m
     log "synthesis ($MODEL_SYNTHESIS, with repo access)…"
     repo_claude "$MODEL_SYNTHESIS" "$MAX_BUDGET_SYNTHESIS" "$session/synthesis-prompt.md" "$session/synthesis.json" >"$session/synthesis.md"
   fi
-  [ -s "$session/synthesis.md" ] || die "synthesis produced nothing — see $session/synthesis.json"
+  [ -s "$session/synthesis.md" ] || die "synthesis produced nothing — see $session/synthesis.json; the runs are kept: once the cause is fixed (a usage limit resets), redo only this step with --synthesize-only $session"
   strip_preamble "$session/synthesis.md"
   log "synthesis → $session/synthesis.md"
 

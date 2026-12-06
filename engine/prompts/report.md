@@ -4,7 +4,7 @@ The session is over ({{OUTCOME}}). Below are all your turns, each marked with th
 {{HISTORY}}
 </session>
 
-Now write your report of this session, still in character: in your language ({{LANG}}), with your vocabulary and your honest opinion. Use Markdown with EXACTLY this structure (the four headings verbatim, in this order):
+Now write your report of this session, still in character: in your language ({{LANG}}), with your vocabulary and your honest opinion. The four headings below are fixed markers the engine reads, always in Polish: copy them verbatim, but write everything under them in your own language ({{LANG}}), never in the language of the headings. Use Markdown with EXACTLY this structure (the four headings verbatim, in this order):
 
 # {{TITLE}}
 

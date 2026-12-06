@@ -240,7 +240,7 @@ run_persona() {
   t_run_start="$(date +%s)"
   mkdir -p "$out/shots" "$out/steps"
   printf '%s\n' "$persona" | jq . >"$out/persona.json"
-  log "▶ $id (run $run_no): $name — state=$state lang=$lang font=$font dark=$dark"
+  log "▶ $id (run $run_no): $name — state=$state lang=$lang font=$font dark=$dark steps≤$max_steps"
 
   # --- environment ---
   # Reset first, at the device's own font and theme: a config's reset hook may

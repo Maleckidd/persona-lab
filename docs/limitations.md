@@ -654,6 +654,49 @@ act on, so no need was lost on either. Four
 defects and one session is far too little to call this a hit rate; it says the
 next screen is worth opening, not how often it is the right one.
 
+### The persona model was compared once
+
+On 2026-12-06 the web demo's seeded build ran with three persona models,
+everything else fixed: the same three generated personas (`--personas-file`),
+three runs each, `--max-steps 20`, the judge and the synthesis on Opus 5.5,
+claims on Haiku 5.5. One session per model, nine runs each:
+
+| | Haiku 5.5 | Sonnet 5.5 | Opus 5.5 |
+|---|---|---|---|
+| declared done | 6 | 9 | 8 |
+| verified met / partly / not_met | 5 / 4 / 0 | 6 / 3 / 0 | 3 / 5 / 0 (8 judged) |
+| gave up | 3 | 0 | 0 |
+| overclaimed / underclaimed | 0 / 3 | 0 / 2 | 0 / 2 |
+| turns per run, mean | 7.3 | 8.1 | 7.6 |
+| persona runs, cost | $0.26 | $1.27 | $2.29 |
+| session, all calls | $1.59 | $2.46 | $3.50 |
+| seeded recall (session) | 3 / 3 | 3 / 3 | 3 / 3 |
+| runs reporting each planted defect (S1 / S2 / S3) | 4 / 6 / 1 | 6 / 5 / 1 | 5 / 3 / 3 |
+
+What it showed, and what it did not:
+
+- **More `met` is not a better persona.** The low-tech persona tapped the
+  big misleading button that one planted defect (S3) is about on Opus in three
+  runs of three, then reported it; on Sonnet it found the right control every
+  time and never met the trap, on Haiku once. A more capable model plays a
+  less capable person as more capable than written, and then misses what that
+  person would trip on. `verified` measures the app's end state, not how
+  faithfully a persona was played.
+- **Haiku gives up.** Three of its nine runs ended in `give_up` on tasks the
+  other two models finished, so its findings lean towards "could not do it".
+- **Recall did not separate them.** Three easy defects were each reported in
+  every session; the per-run counts above come from the seeded scorer, which
+  was not consistent between runs that voiced the same complaint in similar
+  words.
+- **Report language.** Three of Sonnet's nine reports were written in Polish,
+  the language of the fixed headings, by English-speaking personas; the report
+  prompt now says the headings are markers and the text stays in the
+  persona's language. The same nine Sonnet runs repeated with that prompt
+  wrote no Polish report, all with the four headings intact.
+- One judge call failed under the subscription's usage limit, so Opus has
+  eight judged runs. Nine runs per model and one app: a difference of one or
+  two runs is noise.
+
 ### No calibration against real users
 
 `examples/keeptaste/config/calibration/real-testers.md` holds template lines. Simulated personas
@@ -751,6 +794,14 @@ time, each persona's runs in turn (`engine/run.sh:326-331`); nothing in
 time grows linearly with personas × runs: the defaults (`PERSONA_COUNT=5`,
 `RUNS_PER_PERSONA=2`) are ten runs back to back, and a single run in the
 `sample/` counter-example took 996 s.
+
+Separate web sessions can run side by side: each has its own browser context
+(two separate emulators have not been tried). On a subscription
+login, three web sessions at once and their syntheses hit the CLI's 5-hour
+usage limit on 2026-12-06; the calls that failed were the synthesis, the
+seeded scoring and one judge call. The runs were kept, and
+`--synthesize-only <session>` and `--score-only <session> --seeded <file>`
+redid only the failed steps after the limit reset.
 
 ### Every model call goes through one vendor's CLI
 

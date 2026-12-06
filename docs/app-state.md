@@ -207,7 +207,8 @@ is the persona itself:
   attracted by the store listing try on their own. The generator picks their
   states from `STATE_DESC_*`.
 - `patience.max_steps` and `MAX_STEPS` cap a run; `--max-steps` lowers the
-  cap for one session.
+  cap for one session. Generation writes that cap into each persona's
+  patience, so generate with the `--max-steps` you will run with.
 - `SYNTHESIS_FOCUS` and `EXPERT_FOCUS` aim the synthesis and the expert at
   one feature.
 

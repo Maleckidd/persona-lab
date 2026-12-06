@@ -242,7 +242,7 @@ ledger says changed.
 | `--only ID[,ID]` | run only these persona ids |
 | `--personas-file FILE` | reuse personas: a `personas.json` from an earlier session, or written by hand; no generation |
 | `--dossier-file FILE` | reuse a `desk-research.md` from an earlier session; no web research |
-| `--max-steps N` | hard cap of turns per run (default `MAX_STEPS`) |
+| `--max-steps N` | hard cap of turns per run (default `MAX_STEPS`); when personas are generated, it also caps their patience in `personas.json`, so reusing that file later keeps the lower cap |
 | `--skip-isolation` | skip the isolation check (not recommended; nothing records that it was skipped) |
 | `--skip-synthesis` | stop after the runs |
 | `--synthesize-only DIR` | only the synthesis, on an existing session |
@@ -327,6 +327,12 @@ wins over the environment.
 | `MAX_BUDGET_SYNTHESIS` | `5.00` | USD cap of the synthesis |
 | `MAX_BUDGET_DESK_RESEARCH` | `3.00` | USD cap of the desk research |
 | `MAX_BUDGET_CLAIMS` | `0.25` | USD cap of the claims call |
+
+An alias (`sonnet`) resolves to whatever model it points at that day, and the
+session does not record which ([limitations.md](limitations.md#a-session-records-the-model-alias-not-the-model)).
+To compare sessions over time, pin full model ids (`MODEL_PERSONA=claude-sonnet-5-5`).
+What one comparison of persona models showed, and what it cost, is in
+[limitations.md](limitations.md#the-persona-model-was-compared-once).
 
 ### The outcome check
 
