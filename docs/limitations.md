@@ -654,7 +654,7 @@ act on, so no need was lost on either. Four
 defects and one session is far too little to call this a hit rate; it says the
 next screen is worth opening, not how often it is the right one.
 
-### The persona model was compared once
+### The persona model was compared twice
 
 On 2026-12-06 the web demo's seeded build ran with three persona models,
 everything else fixed: the same three generated personas (`--personas-file`),
@@ -697,11 +697,52 @@ What it showed, and what it did not:
   eight judged runs. Nine runs per model and one app: a difference of one or
   two runs is noise.
 
-Since then a persona can have its own model (`"model"` in `personas.json`),
-and `MODEL_PERSONA_LOW_TECH` puts every low-tech persona on another one
-([usage.md](usage.md#models-and-budgets)). Whether that makes low-tech
-personas find more rests on this one comparison: one persona, one trap, three
-runs.
+The second comparison, the same day, asked whether personas with limits
+in what they perceive or know, not only low-tech ones, need the more capable
+model. Four hand-written personas, three runs each on Sonnet 5.5 and on Opus
+5.5, set per persona with the `"model"` field: three of medium tech (one who
+taps only what words describe, one who cannot read small text without his
+glasses, one who expects to open a plant first, as in her paper calendar) and
+the low-tech persona from the first comparison. Everything else as above,
+without a synthesis. A third model call, Opus 5.5 with no tools, rated each
+run blind (runs shuffled, model removed): every turn where the persona did
+what its description says it would not ("violation"), every turn where a
+described trait drove a choice a skilled user would not make ("faithful"),
+and 1–5 overall.
+
+| | Sonnet 5.5 | Opus 5.5 |
+|---|---|---|
+| declared done / verified met | 12 / 12 | 10 / 6 |
+| violations, all runs | 14 | 1 |
+| faithful turns, all runs | 24 | 46 |
+| fidelity, mean of 1–5 | 3.6 | 4.8 |
+| runs reporting S1 / S2 / S3 | 6 / 11 / 3 | 4 / 12 / 6 |
+| seeded recall (session) | 3 / 3 | 3 / 3 |
+| session, all calls | $2.12 | $5.60 |
+| seconds per run, mean | 71 | 116 |
+
+Eleven of Sonnet's fourteen violations are one behaviour: tapping the
+unlabelled water-drop icon although the description rules it out. Twice the
+persona said so itself ("I'd expect to open the plant first, but the drop
+seems the quick way") and tapped it anyway. On Opus the persona without his
+glasses and the paper-calendar persona, in three runs of three each, opened
+the plant, found nothing to record a watering, and changed the date by hand:
+the symptom planted defect S2 describes, acted out rather than only
+mentioned. On Sonnet that happened in one run of those six. The low-tech persona fell into S3 in three runs of three on Opus
+again, and in none on Sonnet. The persona who taps only described things kept
+to that on both models: on Sonnet she read Help, which named the icon.
+
+So a lower `verified` came with the more faithful personas, for the second
+time: the app's flaws stopped them where a skilled user gets through. The
+difference was where a description forbids the quick path; it did not show
+for a persona whose traits a skilled user shares. The personas were written by
+someone who knew the planted defects, so their traits fit them; both models
+got the same ones. One app, three runs per persona and model, and the rater
+is a model, so read the counts as a direction, not a measure.
+
+A persona can have its own model (`"model"` in `personas.json`), and
+`MODEL_PERSONA_LOW_TECH` puts every low-tech persona on another one
+([usage.md](usage.md#models-and-budgets)).
 
 ### No calibration against real users
 

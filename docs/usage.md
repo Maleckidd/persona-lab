@@ -339,8 +339,17 @@ then `MODEL_PERSONA_LOW_TECH` if it has `tech_level: "low"`, then
 it at each run's start. The generator never picks a model: a generated persona
 has none, so the two settings decide. The judge stays on `MODEL_JUDGE`, which
 defaults to `MODEL_PERSONA`, not to the persona's own model.
-What one comparison of persona models showed, and what it cost, is in
-[limitations.md](limitations.md#the-persona-model-was-compared-once).
+
+Where a more capable model is worth its price: a persona whose description
+rules out the quick path a skilled user takes (it ignores unlabelled icons,
+cannot read small text, works from a mental model of its own). In two
+comparisons Sonnet took that path anyway and Opus kept to the description;
+for a persona whose traits a skilled user shares, they did not differ
+([limitations.md](limitations.md#the-persona-model-was-compared-twice)). To
+check one persona, read its `think-aloud.md` from a run on the cheaper model
+next to its `tech_notes`.
+What two comparisons of persona models showed, and what it cost, is in
+[limitations.md](limitations.md#the-persona-model-was-compared-twice).
 
 ### The outcome check
 
