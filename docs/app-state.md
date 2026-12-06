@@ -198,7 +198,21 @@ of the test: the engine never tells it where the button is.
 
 ## Checking the setup before a real session
 
-Run one hand-written persona for one turn, without the synthesis. Here
+First for free. `check-config.sh` calls no model:
+
+```bash
+bash "$PERSONA_LAB_ENGINE/check-config.sh" persona-lab/config --live
+```
+
+For every state, twice in a row, it runs `reset_app`, the wait,
+`capture_state` with the cold restart after it, and `state_ready`, then takes
+a screenshot. It fails a state whose reset or hooks fail, and one whose two
+reads differ: a read that prints something changing by itself, or a reset
+that leaves the first round's data behind. Open every
+`<state>/start-1.png` it writes: that is what the persona starts from.
+`--state` limits it to some states.
+
+Then with the model, once the free check passes. Run one hand-written persona for one turn, without the synthesis. Here
 `check-persona.json` is a `personas.json` with a single persona whose
 `start_state` is the state you want to check:
 

@@ -24,6 +24,7 @@ bash engine/selftest.sh                          # the engine's tests: stand-in 
 SELFTEST_SKIP_BROWSER=1 bash engine/selftest.sh  # the same without the Playwright tests
 find engine -name '*.sh' -exec bash -n {} \;     # syntax, as CI runs it
 (cd engine/web && npm ci && npm test)            # the web driver's own tests (node 20+)
+bash engine/check-config.sh <config-dir> [--live]  # a config's files; --live also resets every state twice; no model
 bash engine/verify-isolation.sh <config-dir> --with-control   # real CLI call: proves a persona cannot read the repo
 bash engine/run.sh <config-dir> [options]        # a real session: costs money, see below
 ```
@@ -70,14 +71,11 @@ macOS `/bin/bash` 3.2.
 ## Setting up a new app
 
 When asked to use persona-lab on an app that has no `persona-lab/config/`
-yet, follow "Before the first session" in [docs/usage.md](docs/usage.md#before-the-first-session):
-the templates, `.gitignore` for `runs/`, a brief from the app's public
-description (never from its code), states set up by script
-([docs/app-state.md](docs/app-state.md)), the selftest, the `/persona-test`
-command and a paragraph in the app's own `CLAUDE.md` that points back here.
-Everything about the app goes in its config; nothing goes in `engine/`. Then
-show the owner the config and stop: the isolation check, the one-turn state
-check and a session all make paid model calls.
+yet, follow [docs/agent-setup.md](docs/agent-setup.md) from its first step to
+its last. It ends with `engine/check-config.sh <config> --live` passing (free,
+no model) and a report to the owner. Everything about the app goes in its
+config; nothing goes in `engine/`. Then stop: the isolation check, the
+one-turn state check and a session all make paid model calls.
 
 ## Running real sessions
 
@@ -111,6 +109,7 @@ check and a session all make paid model calls.
 | [docs/usage.md](docs/usage.md) | use cases with commands; every option, setting, hook and config file |
 | [docs/how-it-works.md](docs/how-it-works.md) | the session step by step, the turn loop, rig checks, funnel, expert pass, output tree, requirements |
 | [docs/writing-a-config.md](docs/writing-a-config.md) | setting up an app: typing, funnel stages, screen names, prompt overrides |
+| [docs/agent-setup.md](docs/agent-setup.md) | the runbook for an agent that sets persona-lab up on a new app, step by step with checks |
 | [docs/app-state.md](docs/app-state.md) | preparing the app's state by script (data, a signed-in account, the clipboard) so no model clicks through setup |
 | [docs/limitations.md](docs/limitations.md) | what the engine does badly and what has not been measured |
 | [docs/calibration.md](docs/calibration.md) | recall on seeded defects |

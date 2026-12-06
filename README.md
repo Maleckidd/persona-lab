@@ -90,9 +90,10 @@ bash "$PERSONA_LAB_ENGINE/run.sh" persona-lab/config --count 1 --runs 1   # smok
 
 …or `/persona-test [options]` in Claude Code: copy
 `integrations/claude-code/persona-test.md` to the app's `.claude/commands/`.
-In an app with no config yet, the command sets one up and stops before the
-first paid call; the steps are in
-[usage.md](docs/usage.md#before-the-first-session).
+In an app with no config yet, the command sets one up by
+[docs/agent-setup.md](docs/agent-setup.md) and stops before the first paid
+call. `bash engine/check-config.sh <config> --live` checks a config for free:
+every state reset twice on the device or in the browser, with no model.
 
 For an Android app it needs macOS, `adb` with an emulator, `jq`, `perl`,
 `python3`, `ffmpeg`, and the `claude` CLI authenticated for non-interactive
@@ -129,6 +130,7 @@ model.
 | [docs/how-it-works.md](docs/how-it-works.md) | the session step by step, the turn loop, isolation, the rig checks, the output tree, requirements |
 | [docs/outcome-check.md](docs/outcome-check.md) | reading the app's state instead of the persona's word |
 | [docs/writing-a-config.md](docs/writing-a-config.md) | setting this up for your own app |
+| [docs/agent-setup.md](docs/agent-setup.md) | a runbook for a coding agent that sets persona-lab up on a new app |
 | [docs/app-state.md](docs/app-state.md) | preparing the app's state by script, so every run starts from the same data and no model clicks through setup |
 | [docs/ledger.md](docs/ledger.md) | the findings ledger across sessions, and comparing two of them |
 | [docs/calibration.md](docs/calibration.md) | recall on seeded defects (`--seeded`) |

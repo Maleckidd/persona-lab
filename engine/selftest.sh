@@ -12,7 +12,9 @@
 # device (Android and web) and model; and the expert pass: its hypotheses from
 # the funnel, the check of its reply, its own seeded column, its settings and
 # prompts, and a whole expert walk against the same stand-ins, after which
-# every persona file is byte for byte what it was. When node is on PATH it also runs the
+# every persona file is byte for byte what it was; and the config check
+# (check-config.sh), its file checks and its live rounds on the stand-in
+# device, with no model call. When node is on PATH it also runs the
 # web driver's Node unit tests, and with engine/web/node_modules/playwright
 # installed its real-browser tests (SELFTEST_SKIP_BROWSER=1 skips those).
 #
@@ -4011,6 +4013,100 @@ check "isolation: the canary is removed from the repository afterwards" \
   "$(ls "$APP/persona-lab/runs/.isolation-canary.txt" 2>/dev/null | wc -l | tr -d ' ')" "0"
 check "isolation: the persona's system prompt has the platform's words, no key left" \
   "$(grep -c '{{' "$APP/iso-out/system-prompt.md" 2>/dev/null) $(grep -c 'usability study of a mobile app' "$APP/iso-out/system-prompt.md" 2>/dev/null)" "0 1"
+
+# --- the config check, with no model, against the stand-in adb -----------------------------------
+#
+# check-config.sh reads a config as a session would and, with --live, puts the
+# app in every state twice. It never calls a model: the stand-in CLI below
+# records any call. sleep is a no-op here, so app_wait_ready does not wait.
+mkdir -p "$T/cc/app/persona-lab" "$T/cc/bin" "$T/ccdev"
+git -C "$T/cc/app" init -q 2>/dev/null
+echo 'persona-lab/runs/' >"$T/cc/app/.gitignore"
+printf '#!/bin/bash\n: >>"%s/model-called"\n' "$T/cc" >"$T/cc/claude-stub"
+printf '#!/bin/bash\nexit 0\n' >"$T/cc/bin/sleep"
+chmod +x "$T/cc/claude-stub" "$T/cc/bin/sleep"
+# cc_cfg <name> [config-line]... — a config that passes, plus the lines given
+# (a later definition wins).
+cc_cfg() {
+  local d="$T/cc/app/persona-lab/$1"
+  shift
+  mkdir -p "$d"
+  { printf 'A notes app for people who write a lot. '; printf 'You write notes, sort them into folders and find them again later. %.0s' 1 2 3 4 5 6; echo; } >"$d/brief.md"
+  cat >"$d/config.sh" <<'EOF'
+APP_ID=com.example.fake
+APP_REPO="$(cd "$CONFIG_DIR/../.." && pwd)"
+ANDROID_SERIAL=emulator-5554
+STATES="fresh"
+STATE_DESC_fresh="first launch"
+STATE_PERSONA_fresh="You have just installed the app."
+ISOLATION_SENTINELS="NoteRepositoryImpl"
+reset_app() { app_stop; app_start; }
+capture_state() { printf '# Notes\n\n- shopping list\n'; }
+EOF
+  local l
+  for l in "$@"; do printf '%s\n' "$l" >>"$d/config.sh"; done
+}
+# cc <name> [args]... — runs the check; prints its exit code, the output goes to <name>.out.
+cc() {
+  local n="$1"
+  shift
+  (cd "$T/cc" && env CLAUDE_BIN="$T/cc/claude-stub" FAKE_DEVICE="$T/ccdev" PATH="$T/cc/bin:$T/bin:$PATH" \
+    "$BASH" "$DIR/check-config.sh" "$T/cc/app/persona-lab/$n" "$@" >"$T/cc/$n.out" 2>"$T/cc/$n.err")
+  echo "$?"
+}
+ccn() { grep -c "^$2 " "$T/cc/$1.out" 2>/dev/null; }
+
+cc_cfg good
+check "check-config: a good config passes with no warning" \
+  "$(cc good) $(tail -n 1 "$T/cc/good.out")" "0 0 failed, 0 warnings"
+cc_cfg syntax 'if then'
+check "check-config: a syntax error in config.sh fails, and says so" \
+  "$(cc syntax) $(grep -c '^FAIL  config.sh has a syntax error' "$T/cc/syntax.out")" "1 1"
+cc_cfg template
+echo '<!-- PERSONA-LAB-TEMPLATE: replace this whole file. -->' >"$T/cc/app/persona-lab/template/brief.md"
+check "check-config: a brief still the template fails with load_config's own reason" \
+  "$(cc template) $(grep -c '^FAIL  config.sh does not load: .*still the template' "$T/cc/template.out")" "1 1"
+cc_cfg states 'STATES="fresh demo"'
+check "check-config: a state with no STATE_PERSONA_ fails, one with no STATE_DESC_ warns" \
+  "$(cc states) $(grep -c '^FAIL  state demo: STATE_PERSONA_demo is empty' "$T/cc/states.out") $(grep -c '^WARN  state demo: STATE_DESC_demo is empty' "$T/cc/states.out")" "1 1 1"
+cc_cfg handstate 'STATES="fresh demo"' 'STATE_PERSONA_demo="Your notes are in it."'
+echo '{"personas": [{"id": "ann", "language": "en", "start_state": "demo", "needs": ["Find the note"]}]}' >"$T/cc/app/persona-lab/handstate/personas.json"
+check "check-config: a state only hand-written personas start in needs no STATE_DESC_" \
+  "$(cc handstate) $(ccn handstate WARN) $(grep -c '^PASS  personas.json: 1 hand-written personas' "$T/cc/handstate.out")" "0 0 1"
+cc_cfg personas
+echo '{"personas": [{"id": "bo", "language": "xx", "start_state": "nowhere", "needs": ["Add a note"], "expect": [{"need": 1, "matches": "("}]}]}' >"$T/cc/app/persona-lab/personas/check-persona.json"
+check "check-config: a persona file with an unknown state, an unknown language and a broken pattern fails on each" \
+  "$(cc personas) $(grep -c '^FAIL  check-persona.json: bo: ' "$T/cc/personas.out") $(grep -c 'start_state nowhere' "$T/cc/personas.out") $(grep -c 'language xx' "$T/cc/personas.out") $(grep -c 'pattern ( does not compile' "$T/cc/personas.out")" "1 3 1 1 1"
+cc_cfg funnel
+echo '[{"id": "list", "pattern": "("}]' >"$T/cc/app/persona-lab/funnel/funnel-stages.json"
+check "check-config: a funnel stage whose pattern does not compile fails" \
+  "$(cc funnel) $(grep -c '^FAIL  funnel-stages.json: stage list: the pattern is not a valid regular expression' "$T/cc/funnel.out")" "1 1"
+cc_cfg bare 'RUNS_DIR="$CONFIG_DIR/../out"' 'ISOLATION_SENTINELS=""' 'unset -f capture_state'
+check "check-config: runs not git-ignored, no sentinels and no capture_state warn, and do not fail" \
+  "$(cc bare) $(ccn bare WARN) $(grep -c 'is not git-ignored' "$T/cc/bare.out") $(grep -c 'ISOLATION_SENTINELS is empty' "$T/cc/bare.out") $(grep -c 'no capture_state' "$T/cc/bare.out")" "0 3 1 1 1"
+
+: >"$T/ccdev/calls"
+check "check-config --live: a good config passes on the stand-in device, and its reads are kept" \
+  "$(cc good --live --out "$T/cc/live-good") $(ccn good FAIL) $(grep -c '^PASS  state fresh: capture_state read the same both times' "$T/cc/good.out") $(ls "$T/cc/live-good/fresh/state-1.md" "$T/cc/live-good/fresh/state-2.md" "$T/cc/live-good/check.md" 2>/dev/null | wc -l | tr -d ' ')" \
+  "0 0 1 3"
+check "check-config --live: the reset and the restart after the read went through the device, twice" \
+  "$(grep -c 'am force-stop com.example.fake' "$T/ccdev/calls") $(grep -c '^shell monkey -p com.example.fake' "$T/ccdev/calls")" "4 4"
+cc_cfg drift 'capture_state() { n=$(($(cat "$CONFIG_DIR/n" 2>/dev/null || echo 0) + 1)); echo "$n" >"$CONFIG_DIR/n"; echo "- read $n"; }'
+check "check-config --live: a capture_state that reads differently the second time fails" \
+  "$(cc drift --live --out "$T/cc/live-drift") $(grep -c '^FAIL  state fresh: capture_state read differently the second time' "$T/cc/drift.out")" "1 1"
+cc_cfg noreset 'reset_app() { return 1; }'
+check "check-config --live: a reset_app that fails fails the state" \
+  "$(cc noreset --live --out "$T/cc/live-noreset") $(grep -c '^FAIL  state fresh, round 1: reset_app returned non-zero' "$T/cc/noreset.out")" "1 1"
+check "check-config --live: --state must be one of STATES" \
+  "$(cc good --live --state demo --out "$T/cc/live-bad") $(grep -c '^FAIL  --state demo is not one of STATES' "$T/cc/good.out")" "1 1"
+cc_cfg leak 'ISOLATION_SENTINELS="NoteRepositoryImpl folders"'
+check "check-config: a sentinel that the brief holds warns, and does not fail" \
+  "$(cc leak) $(ccn leak WARN) $(grep -c '^WARN  ISOLATION_SENTINELS: "folders" is in brief.md' "$T/cc/leak.out")" "0 1 1"
+cc_cfg twolang 'ISOLATION_SENTINELS="Save"' 'APP_LANGUAGES="en pl"'
+check "check-config --live: a sentinel on the start screen warns, and the other language is named" \
+  "$(cc twolang --live --out "$T/cc/live-twolang") $(grep -c '^WARN  state fresh: ISOLATION_SENTINELS: "Save" is on the start screen' "$T/cc/twolang.out") $(grep -c '^Only en was checked. Check pl too: .* --live --lang pl' "$T/cc/twolang.out")" "0 1 1"
+check "check-config: no model was called, in any of the checks above" \
+  "$(ls "$T/cc/model-called" 2>/dev/null | wc -l | tr -d ' ')" "0"
 
 # --- the web driver's own tests, when Node is here -----------------------------------------------
 #

@@ -21,6 +21,9 @@ For a session that runs longer than a few minutes, start it as
 
 ## Before the first session
 
+A coding agent setting this up follows [agent-setup.md](agent-setup.md), which
+walks through the same steps with the decisions and checks spelled out.
+
 1. Copy `engine/templates/` to `persona-lab/config/`, and add
    `persona-lab/runs/` to the app's `.gitignore`: a session writes
    screenshots, videos and transcripts there. `persona-lab/history/` stays
@@ -41,7 +44,11 @@ For a session that runs longer than a few minutes, start it as
 6. Prove isolation: `bash "$PERSONA_LAB_ENGINE/verify-isolation.sh" persona-lab/config --with-control`.
    Every session runs this check anyway, but the control shows that the check
    can fail. It makes real model calls.
-7. Check every state with one persona for one turn
+7. Check the setup for free, with no model:
+   `bash "$PERSONA_LAB_ENGINE/check-config.sh" persona-lab/config` reads the
+   files, and with `--live` it puts the app in every state twice, as a
+   session would, and compares the two reads. Then check every state with
+   one persona for one turn, for a few cents
    ([app-state.md](app-state.md#checking-the-setup-before-a-real-session)).
 8. Tell the app's coding agents about it, so one that has never heard of
    persona-lab finds the engine and its rules. Copy
@@ -251,6 +258,7 @@ Other entry points:
 | Command | What it does |
 |---|---|
 | `bash engine/verify-isolation.sh <config> [--out DIR] [--with-control]` | proves a persona cannot read the repository; with `SYNTHESIS_SCOPE`, also that the synthesis cannot leave its snapshot |
+| `bash engine/check-config.sh <config> [--live] [--state S[,S]] [--lang L] [--out DIR]` | checks a config with no model: the files; with `--live` also every state, reset twice on the device or in the browser, with a screenshot and both reads of `capture_state` ([agent-setup.md](agent-setup.md#10-check-the-setup-live-and-free)) |
 | `bash engine/selftest.sh` | the engine's own tests, no device and no model; `SELFTEST_SKIP_BROWSER=1` skips the Playwright ones |
 
 ## Every setting of `config.sh`

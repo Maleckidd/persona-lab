@@ -13,7 +13,7 @@ This repository:
 
 | Path | What |
 |---|---|
-| `engine/` | the tool: `run.sh`, `verify-isolation.sh`, `selftest.sh`, `lib/`, `prompts/`, `templates/`. It never names an app |
+| `engine/` | the tool: `run.sh`, `check-config.sh`, `verify-isolation.sh`, `selftest.sh`, `lib/`, `prompts/`, `templates/`. It never names an app |
 | `examples/keeptaste/` | the configs of the app it was built on, as a snapshot (below) |
 | `examples/web-demo/` | a small web app and a ready `PLATFORM=web` config, runnable from this repository |
 | `integrations/claude-code/` | the `/persona-test` command for Claude Code |
