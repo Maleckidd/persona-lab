@@ -90,6 +90,9 @@ bash "$PERSONA_LAB_ENGINE/run.sh" persona-lab/config --count 1 --runs 1   # smok
 
 …or `/persona-test [options]` in Claude Code: copy
 `integrations/claude-code/persona-test.md` to the app's `.claude/commands/`.
+In an app with no config yet, the command sets one up and stops before the
+first paid call; the steps are in
+[usage.md](docs/usage.md#before-the-first-session).
 
 For an Android app it needs macOS, `adb` with an emulator, `jq`, `perl`,
 `python3`, `ffmpeg`, and the `claude` CLI authenticated for non-interactive

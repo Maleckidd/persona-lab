@@ -67,6 +67,18 @@ macOS `/bin/bash` 3.2.
   `docs/limitations.md`, `docs/how-it-works.md` and `docs/usage.md`. State
   what was measured and how often, never more.
 
+## Setting up a new app
+
+When asked to use persona-lab on an app that has no `persona-lab/config/`
+yet, follow "Before the first session" in [docs/usage.md](docs/usage.md#before-the-first-session):
+the templates, `.gitignore` for `runs/`, a brief from the app's public
+description (never from its code), states set up by script
+([docs/app-state.md](docs/app-state.md)), the selftest, the `/persona-test`
+command and a paragraph in the app's own `CLAUDE.md` that points back here.
+Everything about the app goes in its config; nothing goes in `engine/`. Then
+show the owner the config and stop: the isolation check, the one-turn state
+check and a session all make paid model calls.
+
 ## Running real sessions
 
 - **A session costs money and needs a device.** Measured on the example app:

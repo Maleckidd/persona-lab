@@ -21,9 +21,14 @@ For a session that runs longer than a few minutes, start it as
 
 ## Before the first session
 
-1. Copy `engine/templates/` to `persona-lab/config/`.
+1. Copy `engine/templates/` to `persona-lab/config/`, and add
+   `persona-lab/runs/` to the app's `.gitignore`: a session writes
+   screenshots, videos and transcripts there. `persona-lab/history/` stays
+   tracked.
 2. Write `brief.md`: the app's public description, as a store listing would
-   give it. The personas are generated from it and know nothing else.
+   give it. The personas are generated from it and know nothing else. Take
+   it from the listing, the landing page or the owner. Do not write it from
+   the app's code: that gives the personas knowledge a new user lacks.
 3. Fill `config.sh`: `APP_ID`, `PLATFORM`, the device or `APP_URL`, `STATES`
    with a `reset_app` hook that puts the app in each one, `APP_LANGUAGES`.
    The state is set up by scripts, never by a model clicking through the app:
@@ -35,7 +40,26 @@ For a session that runs longer than a few minutes, start it as
    (no device, no model).
 6. Prove isolation: `bash "$PERSONA_LAB_ENGINE/verify-isolation.sh" persona-lab/config --with-control`.
    Every session runs this check anyway, but the control shows that the check
-   can fail.
+   can fail. It makes real model calls.
+7. Check every state with one persona for one turn
+   ([app-state.md](app-state.md#checking-the-setup-before-a-real-session)).
+8. Tell the app's coding agents about it, so one that has never heard of
+   persona-lab finds the engine and its rules. Copy
+   `integrations/claude-code/persona-test.md` to the app's
+   `.claude/commands/`, and add a paragraph like this to the app's
+   `CLAUDE.md` (or `AGENTS.md`):
+
+   ```markdown
+   ## Usability testing (persona-lab)
+
+   `persona-lab/` holds a persona-lab study of this app: `config/` (the
+   setup), `history/` (tracked) and `runs/` (git-ignored). The engine is a
+   separate clone of https://github.com/Maleckidd/persona-lab; set
+   `PERSONA_LAB_ENGINE` to its `engine/` directory. Read its `CLAUDE.md`
+   and `docs/usage.md` before running or changing anything. A session costs
+   money and needs a device or the app's server: ask the owner first. Run it
+   with `/persona-test` or `bash "$PERSONA_LAB_ENGINE/run.sh" persona-lab/config`.
+   ```
 
 The requirements per platform (adb and an emulator, or node and Playwright's
 Chromium) are in [how-it-works.md](how-it-works.md#requirements).

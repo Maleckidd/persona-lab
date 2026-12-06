@@ -8,7 +8,7 @@
 #   judge_outcome       per need: does the end state show it was achieved?
 #   report_claims       per need: does the person's own report say they believe it was?
 #
-# A persona reports what it believes. A person who believes they saved a recipe
+# A persona reports what it believes. A person who believes they saved an item
 # and didn't is the most expensive kind of usability problem, and only a look
 # at the app's real end state can find it.
 #
@@ -167,7 +167,7 @@ type_calls() {
 
 # state_new_lines <state-before> <state-after> — the lines the session added:
 # what is in the second read of the app and was not in the first. Only that is
-# the persona's doing; a recipe that was there before the session proves
+# the persona's doing; an item that was there before the session proves
 # nothing about it. With no first read, everything counts.
 state_new_lines() {
   if [ -s "$1" ]; then
