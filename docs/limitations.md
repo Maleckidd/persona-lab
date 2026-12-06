@@ -460,8 +460,10 @@ finding about a field that "cannot be cleared" needs checking by hand.
 
 ### Only macOS has run a session
 
-The web path needs no `sips`, and CI runs the driver's tests and the demo's
-check on ubuntu. The one real session ran on macOS, though. On Linux the
+The web path needs no `sips`, and CI runs the driver's tests, the demo's
+check and the free live config check (`check-config.sh --live`) on ubuntu.
+Every real session ran on macOS, though. A paid session on Linux needs the
+`claude` CLI signed in there; nobody has run one. On Linux the
 driver's watchdog and its check that a pid is still its own have been tested
 only by CI, never in a session.
 

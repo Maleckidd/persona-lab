@@ -1946,6 +1946,7 @@ case "$*" in
     if [ -s "$D/ui.xml" ]; then cat "$D/ui.xml"; else
       echo '<hierarchy><node text="Save" resource-id="com.example:id/secret_save" bounds="[100,200][300,260]" /></hierarchy>'
     fi ;;
+  "shell date +%F") echo "${FAKE_DATE:-$(date +%F)}" ;;
   "shell dumpsys window") echo "  mCurrentFocus=Window{1 u0 com.example.fake/.Main}" ;;
   "shell dumpsys input_method")
     ime="$(cat "$D/ime" 2>/dev/null)"
@@ -4109,6 +4110,11 @@ check "check-config --live: a sentinel on the start screen warns, and the other 
 mkdir -p "$T/cc/notools" && ln -sf "$(command -v dirname)" "$T/cc/notools/dirname"
 check "check-config: missing jq and perl fail at once, and are named" \
   "$( (cd "$T/cc" && env PATH="$T/cc/notools" "$BASH" "$DIR/check-config.sh" "$T/cc/app/persona-lab/good" >"$T/cc/notools.out" 2>&1); echo $?) $(grep -c '^FAIL  not installed: jq perl' "$T/cc/notools.out")" "1 1"
+check "check-config --live: a device whose date is the host's gives no warning at all" \
+  "$(cc good --live --out "$T/cc/live-date0") $(ccn good WARN) $(grep -c "the device's date" "$T/cc/good.out")" "0 0 0"
+FAKE_DATE=2000-01-01 cc good --live --out "$T/cc/live-date" >/dev/null
+check "check-config --live: a device whose date is not the host's warns" \
+  "$(grep -c "^WARN  the device's date is 2000-01-01, the host's" "$T/cc/good.out")" "1"
 check "check-config: no model was called, in any of the checks above" \
   "$(ls "$T/cc/model-called" 2>/dev/null | wc -l | tr -d ' ')" "0"
 

@@ -1,22 +1,24 @@
-# Uwagi prawdziwych testerów <App>
+# Real testers' feedback on <App>
 
-Wpisz tu feedback od zewnętrznych testerów. Synteza porówna go ze znaleziskami person
-(co persony wyłapały, co przegapiły, recall) — sekcja „Kalibracja” w synthesis.md.
-Dopóki są tu tylko linie-szablony, kalibracja się nie uruchamia.
+Put feedback from real, outside testers here. The synthesis compares it with
+the personas' findings (what the personas caught, what they missed, recall) in
+the "Kalibracja" section of synthesis.md. While this file holds only the
+template lines, calibration does not run.
 
-Jedna uwaga = jeden punkt `- `. Opis testera pomaga ocenić, która persona powinna była to zauważyć.
+One point = one `- ` line. A line about the tester helps judge which persona
+should have noticed it.
 
-## Tester 1 — (kto: wiek, biegłość, jak i jak długo używał aplikacji)
-- uwaga… <!-- PERSONA-LAB-TEMPLATE -->
+## Tester 1 — (who: age, skill, how and for how long they used the app)
+- point… <!-- PERSONA-LAB-TEMPLATE -->
 
 ## Tester 2 — (…)
-- uwaga… <!-- PERSONA-LAB-TEMPLATE -->
+- point… <!-- PERSONA-LAB-TEMPLATE -->
 
 ## Tester 3 — (…)
-- uwaga… <!-- PERSONA-LAB-TEMPLATE -->
+- point… <!-- PERSONA-LAB-TEMPLATE -->
 
 ## Tester 4 — (…)
-- uwaga… <!-- PERSONA-LAB-TEMPLATE -->
+- point… <!-- PERSONA-LAB-TEMPLATE -->
 
 ## Tester 5 — (…)
-- uwaga… <!-- PERSONA-LAB-TEMPLATE -->
+- point… <!-- PERSONA-LAB-TEMPLATE -->

@@ -66,7 +66,9 @@ If many checks fail at once, a tool is probably missing: the engine needs
 missing one. It prints a line that the browser tests were skipped. That is fine: for a
 web app, step 10 drives the real browser anyway.
 
-Read `$PERSONA_LAB_ENGINE/../CLAUDE.md` once. It has the engine's rules.
+Read `$PERSONA_LAB_ENGINE/../CLAUDE.md` once. Most of it is about changing
+the engine. For setting up an app, its "Setting up a new app" and "Running
+real sessions" sections are the ones that matter.
 
 **Check:** the selftest ends with `0 failed`.
 
@@ -78,7 +80,7 @@ they go into `config.sh` and into your report to the owner.
 | Question | Where to look |
 |---|---|
 | Android or web? | `build.gradle(.kts)` and `AndroidManifest.xml` mean Android; `package.json` with a dev server means web |
-| Android: the installed package id | `applicationId` in `app/build.gradle(.kts)`, plus any `applicationIdSuffix` of the build type you will install (a debug build is often `….debug`). `namespace` is the code's package, not the install id. Confirm on the device: `adb shell pm list packages \| grep <part>` |
+| Android: the installed package id | `applicationId` in `app/build.gradle(.kts)`, plus any `applicationIdSuffix` of the build type you will install (a debug build is often `….debug`). `namespace` is the code's package, not the install id. A build without Gradle: read its build script (a renamed manifest package). Confirm on the device: `adb shell pm list packages \| grep <part>` |
 | Android: how to build and install | usually `./gradlew assembleDebug`, then `app/build/outputs/apk/debug/app-debug.apk` |
 | Web: the URL and how the server starts | the `dev` or `start` script in `package.json` and its port; or a staging URL the owner gives you |
 | The UI's languages | `res/values-<lang>/strings.xml` on Android, the i18n files on the web |
@@ -97,7 +99,7 @@ URL, the languages, where data lives and how you will put data in.
 ```bash
 mkdir -p persona-lab/config
 cp -R "$PERSONA_LAB_ENGINE/templates/." persona-lab/config/
-echo 'persona-lab/runs/' >> .gitignore
+printf '\npersona-lab/runs/\n' >> .gitignore   # the leading newline guards a last line with none
 ```
 
 Then remove what this study does not use. Only two files may go:
@@ -106,7 +108,14 @@ Then remove what this study does not use. Only two files may go:
 - `personas.override.md`, hints for the persona generator: fill it or delete it.
 
 Keep `calibration/` as it is: the `/persona-test` command reads
-`calibration/real-testers.md`.
+`calibration/real-testers.md`, which stays a template until real testers'
+feedback goes in. What remains is `config.sh`, `brief.md`, `calibration/` and
+whichever of the two you kept.
+
+The template `config.sh` is set up for Android, with the web lines commented
+out. For a web app, `examples/web-demo/config/config.sh` (in the engine's
+repository) is a complete web config to compare with: copy its structure, not
+its app details.
 
 `runs/` is scratch and stays out of git. `history/` (the findings ledger,
 created by the first session) is meant to be tracked. Leave it alone now.
@@ -148,14 +157,14 @@ brief means it holds less than a store listing would.
 | `APP_REPO` | keep the template's line: the repository two levels above the config |
 | `PLATFORM` | `android` or `web` |
 | `ANDROID_SERIAL` | the emulator, usually `emulator-5554` (`adb devices`) |
-| `ANDROID_TYPING` | `keys` for ASCII-only text; `ime` for other letters, which needs ADBKeyBoard on the emulator ([writing-a-config.md](writing-a-config.md#typing-on-android-android_typing)) |
-| `APK`, `BUILD_CMD` | optional: built and installed before each session. Leave them empty to test whatever is installed |
+| `ANDROID_TYPING` | `keys` for ASCII-only text; `ime` for other letters, which needs ADBKeyBoard `v2.5-dev` or later installed and enabled on the emulator ([writing-a-config.md](writing-a-config.md#typing-on-android-android_typing)). If it cannot be installed, keep `keys`, leave languages with such letters out of `APP_LANGUAGES`, and tell the owner |
+| `APK`, `BUILD_CMD` | optional: built and installed before each session. `BUILD_CMD` runs in `APP_REPO`; `APK` is read from wherever `run.sh` is started, so make it absolute (`"$APP_REPO/app/build/…apk"`). Leave both empty to test whatever is installed |
 | `APP_VERSION_CMD` | optional: a command, run in `APP_REPO`, that prints the app's version for the report, e.g. `git describe --always` |
 | `APP_URL` | web: where the running app answers. The engine never starts the server. If sessions reset data the server keeps, point it at a test instance (step 7) |
 | `WEB_VIEWPORT` | web: `phone` (the default) or `desktop` |
 | `APP_LANGUAGES` | the languages personas may speak, from the UI's languages, e.g. `"en"` or `"pl en"` |
-| `SYNTHESIS_LANG` | the language the owner wants the report in. The engine's default is `pl` |
-| `ISOLATION_SENTINELS` | three to five words that exist only in the code: class names, internal terms. Confirm by hand (grep the UI strings) that none is shown to the user. `check-config.sh` checks the briefs, and `--live` the start screens. The isolation check looks for them in a persona's output |
+| `SYNTHESIS_LANG` | the language the owner wants the report in. The template sets `en`; with the line removed the engine uses `pl` |
+| `ISOLATION_SENTINELS` | three to five words, separated by spaces, that exist only in the code: class names, internal terms, storage keys. Words only the API returns are fine: a persona sees only the screen. Confirm by hand (grep the UI strings) that none is shown to the user. `check-config.sh` checks the briefs, and `--live` the start screens. The isolation check looks for them in a persona's output |
 
 Leave `PERSONA_COUNT`, `RUNS_PER_PERSONA`, `MAX_STEPS` and the models as the
 template has them. The owner lowers them for a first try with options.
@@ -222,16 +231,46 @@ every run. If the app's data lives in a server you would reset, run a
 separate test instance for persona-lab: its own port, its own data file or
 database, ideally under `persona-lab/runs/`. Write a small start script in
 the config (`persona-lab/config/serve.sh`) that starts it that way, and point
-`APP_URL` at it. Make the reset refuse to touch any other path.
+`APP_URL` at it. Make the reset refuse to touch any other path. Pick a port
+the app's own dev server does not use. A sketch for a server that keeps its
+data in a file named by an environment variable:
+
+```bash
+# persona-lab/config/serve.sh: the test instance, started by hand, left running
+cd "$(dirname "$0")/../.." || exit 1
+mkdir -p persona-lab/runs
+DATA_FILE="$PWD/persona-lab/runs/test-data.json" PORT=4390 exec node server.js
+```
+
+```bash
+# in config.sh
+APP_URL="http://127.0.0.1:4390/"
+TEST_DATA="$APP_REPO/persona-lab/runs/test-data.json"
+data_write() {   # <state>
+  case "$TEST_DATA" in "$APP_REPO"/persona-lab/runs/*) ;; *) return 1 ;; esac
+  case "$1" in
+    fresh) printf '%s\n' '{"items":[]}' >"$TEST_DATA" ;;
+    *) node "$CONFIG_DIR/seed-$1.mjs" "$TEST_DATA" ;;
+  esac
+}
+reset_app() {
+  app_stop   # not chained: it may fail when nothing is running
+  data_write "$1" && app_clear && app_set_locale "$(locale_for "$2")" && app_start
+}
+```
+
+The variable, the port and the empty data shape are this sketch's; take the
+app's own from step 2.
 
 For a state with data, pick the first way that fits what you found in step 2:
 
 | The app keeps its data | Put the data in |
 |---|---|
 | web, in the browser (`localStorage`, IndexedDB) | after `app_start && app_wait_ready 30`, run a seed script with `web_eval "$(cat "$CONFIG_DIR/seed-demo.js")"`, then `app_stop && app_start` so the app reads it. Example: `examples/web-demo/config/` |
-| on a server that reads a data file you can write (a JSON file, SQLite) | the test instance's file, written directly by `reset_app` (an empty file for `fresh`, a seed script for the rest). If the server caches the file, restart the test instance. Check that the app shows the data after `app_start` |
+| on a server that reads a data file you can write (a JSON file, SQLite) | the test instance's file, written directly by `reset_app` (an empty file for `fresh`, a seed script for the rest). If the server caches the file, restart the test instance. Check that the app shows the data after `app_start`. Sketch above |
 | on a server (web or Android) | reset or seed it through the server's API with `curl`, or restart its container if it rebuilds its data on start (`examples/juiceshop/`). Then sign the browser in: a token the app keeps in `localStorage` goes in with `web_eval`; a cookie the page can write goes in with `document.cookie`; an `HttpOnly` cookie needs a test-only sign-in route opened with `web_goto` |
 | Android, on the device, with an import or restore feature | push a prepared file with `adbs push` and drive the app's own import by script. KeepTaste does this (`examples/keeptaste/`): slow and sometimes flaky, so check the result and retry once |
+| Android, on the device, debuggable build (a debug build is) | write the app's files directly with `run-as`, no change in the app: after `app_stop && app_clear`, and before `app_start`, run `adbs shell "run-as $APP_ID sh -c 'mkdir -p shared_prefs && cat > shared_prefs/<name>.xml'" < "$CONFIG_DIR/seed-demo.xml"` (the same for `databases/` or `files/`). The folder does not exist after a clear. `capture_state` reads them back with `run-as $APP_ID cat …`; a missing file there means no data yet, not a failure |
 | Android, on the device, with nothing of the above | ask the owner. A debug-only way to load fixtures (an intent, a deep link) is the fastest and most reliable reset, but it changes the app's code, so it is the owner's decision |
 
 When a script has to tap in the app, tap by text, not by coordinates. A
@@ -264,6 +303,14 @@ Things that break resets, all seen in practice:
   it too, or `gallery_clear` it.
 - **Sign-in on another origin** (web): list it in `WEB_ALLOWED_ORIGINS`, or
   the engine takes the page back when it navigates there.
+- **The device's clock is not the host's.** An emulator's date can be days
+  off. If the app shows "today" or counts per day, build seed dates from the
+  device (`adbs shell date +%F </dev/null`), not from the host, and read them
+  the same way. The two reads in step 10 agree either way; only the
+  screenshot shows a state that looks empty.
+- **`adbs shell` reads standard input.** Inside a pipe or a loop it swallows
+  the input meant for the next command. Give it `</dev/null` unless you are
+  feeding it a file on purpose.
 - **Real accounts and real secrets.** Use a test account. Pass its secret
   through the environment (`TEST_PASSWORD="${TEST_PASSWORD:?}"`), never in a
   committed file.
@@ -333,8 +380,11 @@ Start the device or the server:
   (`adb install -r <apk>`). With `ANDROID_TYPING=ime`, install and enable
   ADBKeyBoard.
 - Web: start the app's server (or the test instance from step 7) and leave it
-  running. As an agent, start it in the background, and stop it when you are
-  done with the check (step 12). The browser driver needs a one-time install
+  running. As an agent, start it in the background and keep its process id,
+  since the next command may run in a new shell:
+  `bash persona-lab/config/serve.sh >persona-lab/runs/serve.log 2>&1 & echo $! >persona-lab/runs/serve.pid`
+  (with `exec` in the script, that id is the server's). Stop it when you are
+  done (step 12): `kill "$(cat persona-lab/runs/serve.pid)"`. The browser driver needs a one-time install
   in the engine clone: if `ls "$PERSONA_LAB_ENGINE/web/node_modules/playwright"`
   fails, run `(cd "$PERSONA_LAB_ENGINE/web" && npm ci && npx playwright install chromium)`.
   It writes only git-ignored files in the clone. If the owner said not to
@@ -415,8 +465,8 @@ process you started. Report:
 
 | Step | Command | Cost |
 |---|---|---|
-| the isolation check | `bash "$PERSONA_LAB_ENGINE/verify-isolation.sh" persona-lab/config --with-control` | real model calls, not measured |
-| one persona, one turn, per state | [app-state.md](app-state.md#checking-the-setup-before-a-real-session) | a few cents each |
+| the isolation check | `bash "$PERSONA_LAB_ENGINE/verify-isolation.sh" persona-lab/config --with-control` | $0.06 and about 20 s on the example web app (three calls with the persona model), measured once |
+| one persona, one turn, per state | [app-state.md](app-state.md#checking-the-setup-before-a-real-session) | about $0.07 and 40 s each on the example web app (the session's own isolation probes $0.03, the turn, report and outcome check $0.04), measured once |
 | a smoke run | `bash "$PERSONA_LAB_ENGINE/run.sh" persona-lab/config --count 1 --runs 1` | one persona run was $0.17–0.66 on the example app, plus the generator and the synthesis |
 | a full session | `bash "$PERSONA_LAB_ENGINE/run.sh" persona-lab/config` | about $6.6 on the example app |
 

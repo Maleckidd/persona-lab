@@ -430,6 +430,7 @@ Web (`PLATFORM=web`):
 - `node`, `curl`, and Playwright's Chromium:
   `cd engine/web && npm ci && npx playwright install chromium`.
 - The app served at `APP_URL`; the engine does not start it.
-- No `sips` and no emulator. The one real session ran on macOS; on Linux only
-  the tests have run (CI).
+- No `sips` and no emulator. Real web sessions have run only on macOS. On Linux,
+  CI runs the tests, the demo app's end-to-end check and the free live config
+  check with a real Chromium; no paid session has run there.
 

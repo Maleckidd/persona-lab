@@ -241,6 +241,10 @@ device_profile_recover
 if [ "$PLATFORM" = android ]; then
   if adbs shell pm path "$APP_ID" </dev/null >/dev/null 2>&1; then
     pass "$APP_ID is installed on $ANDROID_SERIAL"
+    dd="$(adbs shell date +%F </dev/null 2>/dev/null | tr -d '\r')"
+    hd="$(date +%F)"
+    [ -z "$dd" ] || [ "$dd" = "$hd" ] ||
+      warn "the device's date is $dd, the host's $hd (a clock or a time zone apart): an app that counts per day needs its seed dates from the device (adbs shell date +%F)"
   else
     fail "$APP_ID is not installed on $ANDROID_SERIAL"
     finish

@@ -36,20 +36,21 @@ walks through the same steps with the decisions and checks spelled out.
    with a `reset_app` hook that puts the app in each one, `APP_LANGUAGES`.
    The state is set up by scripts, never by a model clicking through the app:
    [app-state.md](app-state.md) shows how, with an account, data, a sign-in
-   or a clipboard, and how to check it for a few cents.
+   or a clipboard, and how to check it for about $0.07.
 4. Add `capture_state` if you can. Without it the engine takes a persona's
    "done" on trust ([outcome-check.md](outcome-check.md)).
 5. Run the engine's own tests once: `bash "$PERSONA_LAB_ENGINE/selftest.sh"`
    (no device, no model).
 6. Prove isolation: `bash "$PERSONA_LAB_ENGINE/verify-isolation.sh" persona-lab/config --with-control`.
    Every session runs this check anyway, but the control shows that the check
-   can fail. It makes real model calls.
+   can fail. It makes three model calls: $0.06 and about 20 seconds on the
+   example web app, measured once.
 7. Check the setup for free, with no model:
    `bash "$PERSONA_LAB_ENGINE/check-config.sh" persona-lab/config` reads the
    files, and with `--live` it puts the app in every state twice, as a
    session would, and compares the two reads. Then check every state with
-   one persona for one turn, for a few cents
-   ([app-state.md](app-state.md#checking-the-setup-before-a-real-session)).
+   one persona for one turn, for about $0.07 each (measured once on the
+   example web app) ([app-state.md](app-state.md#checking-the-setup-before-a-real-session)).
 8. Tell the app's coding agents about it, so one that has never heard of
    persona-lab finds the engine and its rules. Copy
    `integrations/claude-code/persona-test.md` to the app's

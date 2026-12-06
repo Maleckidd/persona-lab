@@ -85,3 +85,9 @@ jobs:
       - name: The demo app and its config, end to end
         working-directory: .
         run: bash examples/web-demo/check.sh
+      - name: The free config check, live, on the demo app
+        working-directory: .
+        run: |
+          node examples/web-demo/serve.mjs 8765 &
+          for _ in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:8765/ && break; sleep 0.2; done
+          bash engine/check-config.sh examples/web-demo/config --live --out "$RUNNER_TEMP/check"

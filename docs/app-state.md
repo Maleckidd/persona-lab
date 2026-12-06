@@ -98,6 +98,22 @@ A state with data needs a way to put the data in. In order of preference:
        web_eval "$(cat "$CONFIG_DIR/seed-settled.js")" >/dev/null && app_stop && app_start ;;
    ```
 
+   On Android a debuggable build (a debug build is) lets `run-as` write the
+   app's own files, with no change in the app. After the clear, while the app
+   is stopped, write `shared_prefs/`, `databases/` or `files/`, then start it
+   (a cold trial on a small app, 2026-12-06, did this):
+
+   ```bash
+   demo)
+     app_stop && app_clear && app_set_locale "$(locale_for "$2")" &&
+       adbs shell "run-as $APP_ID sh -c 'mkdir -p shared_prefs && cat > shared_prefs/store.xml'" \
+         <"$CONFIG_DIR/seed-demo.xml" && app_start ;;
+   ```
+
+   The folder does not exist after a clear, hence the `mkdir -p`. A seed with
+   dates should take them from the device (`adbs shell date +%F </dev/null`):
+   an emulator's clock can be days off the host's.
+
 2. **Use the app's own server or API.** A shell hook can call it with `curl`:
    create a test user, load fixtures, reset a database. Then put the session
    into the browser. A token the app keeps in `localStorage` goes in with
@@ -126,6 +142,8 @@ landed, and run it at the device's own profile (the engine already does).
 Things to avoid in a reset:
 
 - relying on what the last run left behind;
+- an `adbs shell` inside a pipe or a loop without `</dev/null`: it reads
+  standard input and swallows what was meant for the next command;
 - a reset that "usually" works and reports success when it did not: return
   non-zero, so the run is skipped instead of tested in the wrong state;
 - real accounts or real credentials. Use a test account, and pass its secret
@@ -222,7 +240,8 @@ bash "$PERSONA_LAB_ENGINE/run.sh" persona-lab/config \
 ```
 
 It costs the isolation check, one turn, the persona's report and the outcome
-check: a few cents.
+check: about $0.07 and 40 seconds on the example web app, measured once
+(2026-12-06).
 Then look at `<persona>/run-1/shots/shot-001.png`, which is exactly what the
 persona would start from, and at `state-before.md`, which is what the judge
 will compare against. A `skipped` run with `reset failed` in `summary.json`
