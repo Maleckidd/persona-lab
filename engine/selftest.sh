@@ -2359,7 +2359,7 @@ check "prompts, expert: expert-report.md opens with its heading and shows the ou
 # App details live in the app's config, never in the engine.
 XFILES="$PROMPTS_DIR/expert.md $PROMPTS_DIR/expert-report.md $PROMPTS_DIR/seeded-score-expert.md $DIR/lib/expert.sh"
 check "expert: no app's words in the new prompts or lib/expert.sh" \
-  "$(for f in $XFILES; do cat "$f" 2>/dev/null; done | grep -ciE 'keeptaste|recipe|cookbook|przepis|książk|juice|plant diary') $(for f in $XFILES; do [ -s "$f" ] && printf x; done)" \
+  "$(for f in $XFILES; do cat "$f" 2>/dev/null; done | grep -ciE 'keeptaste|recipe|cookbook|przepis|książk|juice|plant[ -]diary') $(for f in $XFILES; do [ -s "$f" ] && printf x; done)" \
   "0 xxxx"
 check "expert: lib/expert.sh never touches the ledger" \
   "$(if [ -f "$DIR/lib/expert.sh" ]; then grep -c 'ledger_' "$DIR/lib/expert.sh"; else echo missing; fi)" "0"
@@ -4024,7 +4024,8 @@ git -C "$T/cc/app" init -q 2>/dev/null
 echo 'persona-lab/runs/' >"$T/cc/app/.gitignore"
 printf '#!/bin/bash\n: >>"%s/model-called"\n' "$T/cc" >"$T/cc/claude-stub"
 printf '#!/bin/bash\nexit 0\n' >"$T/cc/bin/sleep"
-chmod +x "$T/cc/claude-stub" "$T/cc/bin/sleep"
+cp "$T/cc/bin/sleep" "$T/cc/bin/ffmpeg"   # so a runner without ffmpeg gets no warning
+chmod +x "$T/cc/claude-stub" "$T/cc/bin/sleep" "$T/cc/bin/ffmpeg"
 # cc_cfg <name> [config-line]... — a config that passes, plus the lines given
 # (a later definition wins).
 cc_cfg() {
@@ -4105,6 +4106,9 @@ check "check-config: a sentinel that the brief holds warns, and does not fail" \
 cc_cfg twolang 'ISOLATION_SENTINELS="Save"' 'APP_LANGUAGES="en pl"'
 check "check-config --live: a sentinel on the start screen warns, and the other language is named" \
   "$(cc twolang --live --out "$T/cc/live-twolang") $(grep -c '^WARN  state fresh: ISOLATION_SENTINELS: "Save" is on the start screen' "$T/cc/twolang.out") $(grep -c '^Only en was checked. Check pl too: .* --live --lang pl' "$T/cc/twolang.out")" "0 1 1"
+mkdir -p "$T/cc/notools" && ln -sf "$(command -v dirname)" "$T/cc/notools/dirname"
+check "check-config: missing jq and perl fail at once, and are named" \
+  "$( (cd "$T/cc" && env PATH="$T/cc/notools" "$BASH" "$DIR/check-config.sh" "$T/cc/app/persona-lab/good" >"$T/cc/notools.out" 2>&1); echo $?) $(grep -c '^FAIL  not installed: jq perl' "$T/cc/notools.out")" "1 1"
 check "check-config: no model was called, in any of the checks above" \
   "$(ls "$T/cc/model-called" 2>/dev/null | wc -l | tr -d ' ')" "0"
 

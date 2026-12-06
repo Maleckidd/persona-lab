@@ -74,6 +74,13 @@ finish() {
   exit $?
 }
 
+# --- the tools ----------------------------------------------------------------------
+
+missing=""
+for t in jq perl; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+[ -z "$missing" ] || { fail "not installed:$missing (the engine needs them; e.g. brew install$missing)"; finish; }
+command -v ffmpeg >/dev/null 2>&1 || warn "ffmpeg is not installed: sessions run, but their videos are not compacted"
+
 # --- the files ----------------------------------------------------------------------
 
 [ -f "$CFG/config.sh" ] || { fail "no config.sh in $CFG (copy engine/templates/ there first)"; finish; }
@@ -89,6 +96,11 @@ if ! err="$( (load_config "$CFG" >/dev/null) 2>&1)"; then
 fi
 load_config "$CFG" 2>/dev/null
 pass "config.sh loads: APP_ID=$APP_ID, PLATFORM=$PLATFORM, STATES=$STATES, APP_LANGUAGES=$APP_LANGUAGES"
+if [ "$PLATFORM" = web ]; then
+  command -v node >/dev/null 2>&1 || fail "node is not installed: the web driver needs Node 20 or later"
+else
+  command -v python3 >/dev/null 2>&1 || warn "python3 is not installed: clipboard_set will not work"
+fi
 
 n="$(wc -c <"$BRIEF_FILE" | tr -d ' ')"
 if [ "$n" -lt 300 ]; then

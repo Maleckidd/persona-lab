@@ -24,6 +24,7 @@ bash engine/selftest.sh                          # the engine's tests: stand-in 
 SELFTEST_SKIP_BROWSER=1 bash engine/selftest.sh  # the same without the Playwright tests
 find engine -name '*.sh' -exec bash -n {} \;     # syntax, as CI runs it
 (cd engine/web && npm ci && npm test)            # the web driver's own tests (node 20+)
+bash examples/web-demo/check.sh                  # the demo app and its config end to end; CI runs it too
 bash engine/check-config.sh <config-dir> [--live]  # a config's files; --live also resets every state twice; no model
 bash engine/verify-isolation.sh <config-dir> --with-control   # real CLI call: proves a persona cannot read the repo
 bash engine/run.sh <config-dir> [options]        # a real session: costs money, see below
@@ -62,7 +63,10 @@ macOS `/bin/bash` 3.2.
 - **Tests.** New logic gets a check in `engine/selftest.sh`, against the
   stand-ins it already has (stub CLIs, stub adb, fixture sessions). A test
   never calls a real model or device. The selftest and `bash -n` must be green
-  before a commit.
+  before a commit. CI also runs the web driver's tests and
+  `examples/web-demo/check.sh`, which fails when any file under `engine/`
+  (the selftest included) spells the demo app's name: run it before pushing,
+  and check CI after.
 - **Docs.** Everything in this repository is in English. When behaviour or a
   measured number changes, update the doc that states it, most often
   `docs/limitations.md`, `docs/how-it-works.md` and `docs/usage.md`. State

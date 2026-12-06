@@ -60,7 +60,10 @@ Then run the engine's own tests. They need no device and no model:
 SELFTEST_SKIP_BROWSER=1 bash "$PERSONA_LAB_ENGINE/selftest.sh"   # ends with "N passed, 0 failed"
 ```
 
-It prints a line that the browser tests were skipped. That is fine: for a
+If many checks fail at once, a tool is probably missing: the engine needs
+`bash`, `jq` and `perl`, plus `node` 20+ for a web app
+([requirements](how-it-works.md#requirements)). `check-config.sh` names a
+missing one. It prints a line that the browser tests were skipped. That is fine: for a
 web app, step 10 drives the real browser anyway.
 
 Read `$PERSONA_LAB_ENGINE/../CLAUDE.md` once. It has the engine's rules.
