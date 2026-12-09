@@ -4157,6 +4157,72 @@ check "check-config --live: a device whose date is not the host's warns" \
 check "check-config: no model was called, in any of the checks above" \
   "$(ls "$T/cc/model-called" 2>/dev/null | wc -l | tr -d ' ')" "0"
 
+# --- lite: the instructions-only mode, against a stand-in CLI -------------------------------------
+# lite/persona-lite.md carries its own model helper, ask(), as a code block the
+# agent copies verbatim. These checks run that block as written: it must keep
+# the isolation of isolated_claude (no tools, no MCP, no settings, no CLAUDE.md,
+# no memory, an empty directory) and add a clean environment on top.
+LITE="$(cd "$DIR/.." && pwd)/lite"
+check "lite: the command and its five prompts are there" \
+  "$(for f in persona-lite.md prompts/persona.md prompts/generator.md prompts/judge.md prompts/report.md prompts/canary.md; do [ -f "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
+sed -n '/^   # ask <model> <system-prompt-file>/,/^   cost() /p' "$LITE/persona-lite.md" | sed 's/^   //' >"$T/lite-ask.sh"
+check "lite: the ask helper is a block that parses" \
+  "$(grep -c '^ask() {$' "$T/lite-ask.sh") $(grep -c '^cost() ' "$T/lite-ask.sh") $(bash -n "$T/lite-ask.sh" 2>&1 && echo ok)" "1 1 ok"
+missing=""
+for flag in '--tools ""' '--strict-mcp-config' '--setting-sources ""' '--no-session-persistence' \
+  'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1' 'CLAUDE_CODE_DISABLE_AUTO_MEMORY=1'; do
+  grep -qF -- "$flag" "$DIR/lib/common.sh" || missing="$missing engine:$flag"
+  grep -qF -- "$flag" "$T/lite-ask.sh" || missing="$missing lite:$flag"
+done
+check "lite: ask keeps every isolation flag of isolated_claude" "$missing" ""
+mkdir -p "$T/litebin" "$T/lite-run"
+cat >"$T/litebin/claude" <<STUB
+#!/bin/bash
+{ printf 'cwd=%s\n' "\$PWD"; printf 'arg=%s\n' "\$@"; env | sort | sed 's/^/env=/'; ls -A | sed 's/^/file=/'; } >"$T/lite-run/call.log"
+cat >"$T/lite-run/stdin.json"
+touch leftover.txt
+printf '%s\n' '{"type":"system","subtype":"init","tools":[],"mcp_servers":[]}' \
+  '{"type":"result","result":"{\"see\": \"a list\"}","total_cost_usd":0.0125}'
+STUB
+chmod +x "$T/litebin/claude"
+printf 'You are a persona.\n' >"$T/lite-run/sys.md"
+printf 'TURN 1 of at most 3.\nQuote "this" & that.\n' >"$T/lite-run/msg.txt"
+printf 'not-really-a-png' >"$T/lite-run/shot.png"
+lite_out="$(cd "$T/lite-run" && CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli SOME_HOST_VAR=x ANTHROPIC_API_KEY=k-test \
+  PATH="$T/litebin:$PATH" bash -c 'source "$1"; ask sonnet sys.md msg.txt out.jsonl shot.png' _ "$T/lite-ask.sh" 2>"$T/lite-run/err")"
+check "lite: ask prints the reply text" "$lite_out" '{"see": "a list"}'
+check "lite: the call ran in a fresh directory outside the repository, empty when it started" \
+  "$(grep -c '^cwd=.*/persona-lite\.' "$T/lite-run/call.log") $(grep -c "^cwd=$(cd "$DIR/.." && pwd)" "$T/lite-run/call.log") $(grep -c '^file=' "$T/lite-run/call.log")" "1 0 0"
+check "lite: a file left in the sandbox is reported" \
+  "$(grep -c 'ISOLATION WARNING' "$T/lite-run/err")" "1"
+check "lite: the environment is clean, auth and the two switches kept" \
+  "$(grep -E '^env=(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|SOME_HOST_VAR)=' "$T/lite-run/call.log" | tr '\n' ' ')|$(grep -cE '^env=(ANTHROPIC_API_KEY=k-test|CLAUDE_CODE_DISABLE_CLAUDE_MDS=1|CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)$' "$T/lite-run/call.log")" "|3"
+check "lite: the system prompt and the model are passed" \
+  "$(grep -cxF 'arg=You are a persona.' "$T/lite-run/call.log") $(grep -A1 -xF 'arg=--model' "$T/lite-run/call.log" | tail -1)" "1 arg=sonnet"
+lite_img="$(jq -r '.message.content[1].source.data' "$T/lite-run/stdin.json")"
+check "lite: the message carries the text as written and the image as base64" \
+  "$(jq -r '.message.content[0].text' "$T/lite-run/stdin.json" | sed -n 2p) $(printf '%s' "$lite_img" | base64 -d 2>/dev/null || printf '%s' "$lite_img" | base64 -D)" \
+  'Quote "this" & that. not-really-a-png'
+lite_out="$(cd "$T/lite-run" && PATH="$T/litebin:$PATH" bash -c 'source "$1"; ask haiku sys.md msg.txt out2.jsonl >/dev/null 2>&1; jq -r ".message.content | length" stdin.json; cost .' _ "$T/lite-ask.sh")"
+check "lite: no image means one text part; cost sums every transcript" "$(printf '%s' "$lite_out" | tr '\n' ' ')" "1 0.0250"
+check "lite: the command and its prompts name no app" \
+  "$(grep -ilE 'plant[ _]diary|keeptaste|juice ?shop|monstera' "$LITE"/persona-lite.md "$LITE"/prompts/*.md | sed "s|$LITE/||" | tr '\n' ' ')" ""
+awk '/^### The rig snippet/{f=1} f && /^```js$/{c=1; next} c && /^```$/{exit} c' "$LITE/persona-lite.md" >"$T/lite-rig.js"
+check "lite: the rig snippet has its three placeholders, once each" \
+  "$(for p in __ACTION__ __SHOT__ __CLIP__; do grep -c "$p" "$T/lite-rig.js"; done | tr '\n' ' ')" "1 1 1 "
+lite_act="$(jq -cn --arg t 'a $1 & \ "quote" /x/' '{type: "type", text: $t}')"
+A="$lite_act" SHOT='"/r/shots/shot-002.png"' CLIP='null' \
+  perl -pe 's/__ACTION__/$ENV{A}/; s/__SHOT__/$ENV{SHOT}/; s/__CLIP__/$ENV{CLIP}/' "$T/lite-rig.js" >"$T/lite-rig-now.js"
+check "lite: filling the rig puts the action in byte for byte" \
+  "$(sed -n 2p "$T/lite-rig-now.js")" "  const A = $lite_act;"
+if command -v node >/dev/null 2>&1; then
+  check "lite: the filled rig snippet is a function that parses" \
+    "$(node -e 'new Function("return " + require("fs").readFileSync(process.argv[1], "utf8")); console.log("ok")' "$T/lite-rig-now.js" 2>&1)" "ok"
+fi
+lite_cfg="$(cd "$DIR/.." && pwd)/examples/web-demo/persona-lite"
+check "lite: the web demo's lite config points at files that exist" \
+  "$(grep -E '^(Brief|Seed): |^\.\./' "$lite_cfg/state.md" | sed -E 's/^(Brief|Seed): //' | while read -r p; do [ -f "$lite_cfg/$p" ] || printf '%s ' "$p"; done)" ""
+
 # --- the web driver's own tests, when Node is here -----------------------------------------------
 #
 # The unit tests need node alone. The browser tests need the driver's one

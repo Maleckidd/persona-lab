@@ -119,3 +119,4 @@ one-turn state check and a session all make paid model calls.
 | [docs/calibration.md](docs/calibration.md) | recall on seeded defects |
 | [docs/ledger.md](docs/ledger.md) | the findings ledger and comparing sessions |
 | `engine/templates/config.sh` | the config template, with every hook helper |
+| [lite/README.md](lite/README.md) | the instructions-only mode: a Claude Code command and its prompts, what it does not check. Its `ask` helper must keep the isolation flags of `isolated_claude`; the selftest checks it |

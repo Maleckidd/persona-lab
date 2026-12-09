@@ -120,6 +120,17 @@ score, the isolation check against a stand-in CLI, and whole persona runs
 against a stand-in `adb` and model — in a few seconds, with no device and no
 model.
 
+### Lite: instructions only
+
+[`lite/`](lite/README.md) is a lighter mode for web apps: a Claude Code
+command and five prompts, with nothing to run or install from this
+repository. The agent drives the browser through the Playwright MCP server,
+and the personas, reports and verdicts are the same kind of isolated,
+tool-free calls. It keeps the isolation check, the before-and-after state
+check and the evidence rule. It drops the rig checks, the ledger, the funnel
+and the synthesis, and nothing checks the agent acting as the rig. One
+side-by-side session on the web demo is in its README.
+
 ## Reading further
 
 | | |
