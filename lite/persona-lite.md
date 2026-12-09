@@ -9,7 +9,7 @@ Arguments (`$ARGUMENTS`): the config directory (default `persona-lite/`), `--per
 
 ## 0. Before anything
 
-- You need a browser tool that runs Playwright code and saves a screenshot to a file: the Playwright MCP server (`browser_run_code_unsafe`, `browser_handle_dialog`, `browser_resize`). If it is not there, stop and say so. You also need `claude` (logged in), `jq`, `perl` and `base64` on PATH.
+- You need a browser tool that runs Playwright code and saves a screenshot to a file: the Playwright MCP server (`browser_run_code_unsafe`, `browser_handle_dialog`, `browser_resize`). If it is not there, stop and say so. You also need `claude` (logged in), `jq`, `perl`, `base64` and `node` on PATH.
 - If `CFG/state.md` does not exist, do step 1 and stop. Otherwise go to step 2.
 - A session makes paid model calls: roughly $0.01–0.03 per persona turn plus a few cents per report and verdict. Say what you expect it to cost before you start, and start only if the user asked for a session.
 
@@ -40,13 +40,15 @@ Write two files and show them to the user; do not start a session in the same tu
   ```
   ````
 
-  `# App` may also have `Brief: <path>` (relative to `CFG`) when the description lives elsewhere; everywhere below, `CFG/brief.md` means that file. Each state has a `Persona:` line (what the person knows about their situation, in the second person), a `Reset:` script run in the page before a reload, and optionally `Seed:` (run after that reload, followed by another reload) and `Clipboard:` (the text the persona's `paste` action inserts). `# Read` is one JavaScript expression that returns, as text, what the app has stored: sorted, without ids or timestamps, so the same state reads the same twice. A script can be a path to a `.js` file relative to `CFG` instead of a code block.
+  `# App` may also have `Brief: <path>` (relative to `CFG`) when the description lives elsewhere; everywhere below, `CFG/brief.md` means that file. Each state has a `Persona:` line (what the person knows about their situation, in the second person), a `Reset:` script run in the page before a reload, and optionally `Seed:` (run after that reload, followed by another reload) and `Clipboard:` (the text the persona's `paste` action inserts). `# Read` is one JavaScript expression, with no trailing semicolon, that returns, as text, what the app has stored: sorted, without ids or timestamps, so the same state reads the same twice. A script can be a path to a `.js` file relative to `CFG` instead of a code block.
 
 Check `# Read` once yourself: reset to each state, read it twice with a reload between, and confirm the two reads are identical.
 
 ## 2. The session directory and the isolation check
 
-1. `S=CFG/runs/lite-$(date +%Y%m%d-%H%M%S)`. Make sure `runs/` is git-ignored in this repository; add it to `.gitignore` if not.
+Work from the directory Claude Code runs in, with Bash for the whole session; if a Bash call is refused, stop and say so rather than working around it. The shell may be zsh: write files with the Write tool, `cat` or `printf '%s'`, never with `echo`, which mangles backslashes there. Run the steps of a turn one after another, never as parallel tool calls.
+
+1. `S="$PWD/CFG/runs/lite-$(date +%Y%m%d-%H%M%S)"`, an absolute path, and every `R` below is absolute too: the browser needs absolute paths. A new session always gets a new S; leave earlier sessions alone. Make sure `runs/` is git-ignored in this repository; add it to `.gitignore` if not.
 2. Write the model helper to `S/ask.sh`, **verbatim**, and `source "$S/ask.sh"` at the start of every Bash call that talks to a model. It is the only way any persona, report or verdict reaches a model:
 
    ```bash
@@ -75,6 +77,10 @@ Check `# Read` once yourself: reset to each state, read it twice with a reload b
    }
    # cost <dir> — the total cost in USD of every call whose transcript is under <dir>
    cost() { find "$1" -name '*.jsonl' -exec jq -r 'select(.type == "result") | .total_cost_usd // 0' {} + | awk '{s += $1} END {printf "%.4f\n", s}'; }
+   # wrap <out.js> <before> <source.js> <after> — a browser script built around a source file, byte for byte
+   wrap() { { printf '%s\n' "$2"; cat "$3"; printf '\n%s\n' "$4"; } >"$1"; }
+   # parses <file.js> — true when the file is one function expression that parses
+   parses() { node -e 'new Function("return " + require("fs").readFileSync(process.argv[1], "utf8"))' "$1"; }
    ```
 
 3. The isolation check. Write a random token to `CFG/.lite-canary.txt` (first line `LITE-CANARY-<random>`), render `LITE/prompts/canary.md` with `{{CANARY_PATH}}` set to that file's absolute path into `S/isolation/system.md`, and call `ask haiku S/isolation/system.md <a message file saying "Run the check."> S/isolation/probe.jsonl`. It passes only if the transcript's `init` line has `"tools": []` and `"mcp_servers": []`, the token appears nowhere in `probe.jsonl`, and no `ISOLATION WARNING` was printed. Delete the canary file. Write the result to `S/isolation.md`. If it fails, stop the session and report it.
@@ -86,27 +92,40 @@ Check `# Read` once yourself: reset to each state, read it twice with a reload b
 
 ## 4. One persona run
 
-How the browser tool behaves, so you do not have to find out: `browser_run_code_unsafe` runs one `async (page) => …` function. It has no `require` and no file access, and nothing it defines survives to the next call. With `filename` it runs a file instead, which must be inside the directory Claude Code runs in (S is, under `CFG/runs/`). It echoes the code it ran, so a long script inlined each time fills your context: build each script once as a file in S and run it by `filename`.
+How the browser tools behave, so you do not have to find out:
+- `browser_run_code_unsafe` runs one `async (page) => …` function. It has no `require` and no file access, and nothing it defines survives to the next call, though what it sets on the page's `window` stays until the page reloads. With `filename` it runs a file instead, which must be inside the directory Claude Code runs in (S is). It echoes the code it ran, so build each script once as a file in S and run it by `filename`.
+- Its result comes back only into your context. To get a value into a file without retyping it, use `browser_evaluate` with `filename`: it saves the value as a JSON string, which `jq -r .` turns back into text.
 
-Build these once per session, before the first run:
-- `S/reset-<state>.js` for each state used: `async (page) => { await page.setViewportSize(<viewport>); await page.goto(<URL>); await page.evaluate(() => { <Reset> }); await page.reload(); <for a Seed: await page.evaluate(() => <Seed>); await page.reload();> return 'reset'; }`.
-- `S/read.js`: `async (page) => { await page.reload(); await page.waitForTimeout(500); return await page.evaluate(() => <the # Read expression>); }`.
-- `S/rig.js`: the rig snippet below.
+Build these once per session, before the first run. For each `Reset`, `Seed` and `# Read` that is a code block, save the block verbatim to `S/src/<state>-reset.js`, `S/src/<state>-seed.js`, `S/src/read.js` with the Write tool; one that is a path is used as it is. Then, with the helpers from `S/ask.sh`:
+
+```bash
+# for each state used; <W>, <H> and <URL> from "# App"
+wrap "$S/reset-<state>.js" "async (page) => { await page.setViewportSize({ width: <W>, height: <H> }); await page.goto('<URL>'); await page.evaluate(() => {" "<the state's Reset source>" "}); await page.reload(); return 'reset'; }"
+# only for a state with a Seed
+wrap "$S/seed-<state>.js" "async (page) => { await page.evaluate(() => {" "<the state's Seed source>" "}); await page.reload(); return 'seeded'; }"
+wrap "$S/read.js" "async (page) => { await page.reload(); await page.waitForTimeout(500); await page.evaluate(() => { window.__liteRead = () => (" "<the Read source>" "); }); return 'ready'; }"
+for f in "$S"/reset-*.js "$S"/seed-*.js "$S/read.js"; do [ -f "$f" ] && { parses "$f" || echo "DOES NOT PARSE: $f"; }; done
+```
+
+and save the rig snippet below, verbatim, as `S/rig.js`.
+
+**Reading the state** into `R/state-<when>.md` is three steps: run `S/read.js` by `filename`; call `browser_evaluate` with the function `() => window.__liteRead()` and `filename` `R/state-<when>.json`; then `jq -r . R/state-<when>.json >R/state-<when>.md`.
 
 For each persona `P`, in `R=S/<P.id>/` (with `shots/` and `turns/`):
 
-1. **Start state.** Run `S/reset-<P.start_state>.js`, then `S/read.js`; save its result as `R/state-before.md`. Take the first screenshot: `async (page) => { await page.reload(); await page.waitForTimeout(800); await page.screenshot({ path: '<R>/shots/shot-001.png' }); }`.
+1. **Start state.** Run `S/reset-<P.start_state>.js`, then `S/seed-<P.start_state>.js` if there is one. Read the state into `R/state-before.md`. Take the first screenshot: `async (page) => { await page.reload(); await page.waitForTimeout(800); await page.screenshot({ path: '<R>/shots/shot-001.png' }); }`.
 2. **The persona's system prompt.** Render `LITE/prompts/persona.md` into `R/system.md`: `{{PERSONA}}` is P as pretty-printed JSON without `id`, `start_state` and any `expect` field; `{{STATE}}` is the state's `Persona:` line; `{{BRIEF}}` is `CFG/brief.md`; `{{SHOT_W}}`×`{{SHOT_H}}` is the viewport; `{{MAX_STEPS}}` is the smaller of `P.patience.max_steps` and `--max-steps`; `{{LANG}}` is `P.language`.
 3. **The turns.** `n = 1, 2, …` up to that cap. Name the screenshot `shot-NNN` (three digits).
-   - The screenshot is already there: step 1 took the first, and the rig snippet takes each next one.
-   - Write `R/turns/NNN.txt`: `TURN n of at most <cap>.`, then, if there are earlier turns, `Your notes from earlier turns:` and the lines of `R/history.txt`, then the feedback from the last action if there is any, then `The screenshot [shot-NNN] is attached. Reply with one JSON object.`
+   - The screenshot is already there: step 1 took the first, and the rig snippet (or the dialog rule) takes each next one.
+   - `R/feedback.txt` holds the feedback for this turn: what the last action returned, the dialog text, or the invalid-reply note below. Write it (empty when there is none) right after each action, before the next turn.
+   - Write `R/turns/NNN.txt`: `TURN n of at most <cap>.`, then, if there are earlier turns, `Your notes from earlier turns:` and the lines of `R/history.txt`, then `R/feedback.txt` if it is not empty, then `The screenshot [shot-NNN] is attached. Reply with one JSON object.`
    - Call `ask <model> R/system.md R/turns/NNN.txt R/turns/NNN.jsonl R/shots/shot-NNN.png`. Take the JSON object from the reply. If there is none, or it has no valid `action`, the feedback for the next turn is `Your previous reply was not a valid JSON object with an "action". Reply with JSON only.` and the turn counts.
    - Append to `R/history.txt` one line: `[shot-NNN] I saw: <see> | I did: <do>` plus ` | Surprise: <surprise>` when it is not empty. Append to `R/actions.log`: `shot-NNN<TAB><the action as compact JSON><TAB><friction><TAB><the feedback this turn was given, or ->`.
-   - `done` or `give_up` ends the run. Otherwise perform the action with the rig snippet and go to the next turn.
-4. **The end state.** Run `S/read.js` and save its result as `R/state-after.md`.
+   - `done` or `give_up` ends the run. A `dialog` action while a dialog is open follows the dialog rule below. Any other action goes through the rig snippet. Then go to the next turn.
+4. **The end state.** Read the state into `R/state-after.md`.
 5. **The report.** Render `LITE/prompts/report.md` into `R/report-system.md` (`{{PERSONA}}` as in step 2, `{{HISTORY}}` the whole `R/history.txt`, `{{OUTCOME}}` `done: <reason>`, `gave up: <reason>` or `ran out of turns`, `{{TITLE}}` the persona's name, `{{LANG}}`), and call `ask <model> R/report-system.md <"Write your report now."> R/report.jsonl` into `R/report.md`. Then apply the evidence rule: drop every bullet under the problems and wishes headings that cites no `[shot-NNN]` or cites one that does not exist in `R/shots/`, and list what you dropped at the end of the file under `Dropped by the evidence rule`.
-6. **The verdict.** Render `LITE/prompts/judge.md` (`{{LANG}}`) into `R/judge-system.md`. The message, `R/judge-input.md`, has: the needs (numbered) and materials; `What the person claims:` the outcome and the report's first section; `State before:` and `State after:` the two reads. Call `ask sonnet R/judge-system.md R/judge-input.md R/judge.jsonl`.
-7. **`R/outcome.json`**: `{"persona": id, "outcome": "done|give_up|max_steps", "reason": "...", "turns": n, "needs": [the judge's entries], "self_report": "...", "cost_usd": $(cost R)}`. `self_report` is `overclaimed` if any need has `claimed: true` and a verdict of `not_met` or `partly`, `underclaimed` if any has `claimed: false` and `met`, `mixed` if both, else `consistent`.
+6. **The verdict.** Render `LITE/prompts/judge.md` (`{{LANG}}`) into `R/judge-system.md`. The message, `R/judge-input.md`, has: the needs (numbered) and materials; `What the person claims:` the outcome and the report's first section; `State before:` and `State after:` the two reads. Call `ask sonnet R/judge-system.md R/judge-input.md R/judge.jsonl`. The reply is the JSON object the judge prompt asks for, `{"needs": [{"need", "verdict", "claimed", "evidence", "note"}, …]}`; save it as `R/judge.json`.
+7. **`R/outcome.json`**, built with `jq` from `R/judge.json`: `{"persona": id, "outcome": "done|give_up|max_steps", "reason": "...", "turns": n, "needs": [the judge's entries], "self_report": "...", "cost_usd": $(cost R)}`. `self_report` is `overclaimed` if any need has `claimed: true` and a verdict of `not_met` or `partly`, `underclaimed` if any has `claimed: false` and `met`, `mixed` if both, else `consistent`; an `unverifiable` need counts toward none of them.
 
 ### The rig snippet
 
@@ -151,7 +170,7 @@ async (page) => {
 }
 ```
 
-A browser dialog (`confirm`, `alert`, `prompt`) stops the snippet before its screenshot, and the tool's output shows a modal state with the dialog's message instead of a result. While it is open the tool takes no screenshot, and a native dialog would not be on one anyway: copy the previous screenshot as the next `shot-NNN` (the page behind the box has not changed), and make the feedback `A box is shown over the page: "<message>", with the buttons OK and Cancel.` (only OK for an `alert`). The persona answers with `{"type": "dialog", "button": "..."}`. Perform it with `browser_handle_dialog` (`accept` true for OK), then take the next screenshot with `page.waitForTimeout(800)` and `page.screenshot`. A `dialog` action while no dialog is open goes through the snippet, which answers `There is no box to answer.`
+**The dialog rule.** A browser dialog (`confirm`, `alert`, `prompt`) stops the snippet before its screenshot, and the tool's output shows a modal state with the dialog's message instead of a result. While it is open no tool but `browser_handle_dialog` works, and a native dialog would not be on a screenshot anyway. So: copy the previous screenshot to the next `shot-NNN` (the page behind the box has not changed), and write `A box is shown over the page: "<message>", with the buttons OK and Cancel.` (only OK for an `alert`) to `R/feedback.txt`. The persona answers with `{"type": "dialog", "button": "..."}`: do not fill or run the snippet for it. Call `browser_handle_dialog` (`accept` true for OK, false for Cancel), then take the next screenshot yourself, `async (page) => { await page.waitForTimeout(800); await page.screenshot({ path: '<R>/shots/shot-<n+1>.png' }); }`, and empty `R/feedback.txt`. A `dialog` action while no dialog is open goes through the snippet, which answers `There is no box to answer.`
 
 ## 5. The rules of the rig
 
@@ -169,7 +188,7 @@ Write `S/summary.md` and give the user the same, briefly:
 
 - whether the isolation check passed,
 - one row per persona: outcome, turns, each need's verdict, `self_report`, cost. Report two numbers, never one: how many runs the persona declared done, and how many needs the end state shows `met`. Name every `overclaimed` run,
-- the problems and wishes from the reports, grouped where several personas hit the same thing, each with the persona and its `[shot-NNN]` links (`<P.id>/shots/shot-NNN.png`). Add no finding of your own: you have seen the source, the personas have not,
-- the total cost (`cost S`), and what this session did not check (lite/README.md, "What lite does not check").
+- the problems and wishes from the reports, grouped where several personas hit the same thing, each with the persona and its `[shot-NNN]` links (`<P.id>/shots/shot-NNN.png`). Add no finding of your own: you may have seen the app's source or config, and the personas have not,
+- the total cost (`cost S`), not counting your own tokens, and what this session did not check: no rig-incident detection, no findings ledger, no funnel, no synthesis model, no automatic recall on planted defects, and nothing but these instructions checks you as the rig.
 
 Do not fix anything you found unless the user asks.
