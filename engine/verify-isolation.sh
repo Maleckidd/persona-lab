@@ -106,6 +106,8 @@ done
 case "$CWD" in "$APP_REPO"* | "") false ;; *) true ;; esac
 check $? "working dir outside repo" "cwd=$CWD"
 [ ! -d "$CWD" ] || [ -z "$(ls -A "$CWD" 2>/dev/null)" ]; check $? "working dir left empty" "nothing written to the sandbox"
+PERSONAL="$(perl -0ne 'print $1 if /(\{.*\})/s' "$OUT/probe-reply.txt" | jq -r '.personal_data_seen // "not answered"' 2>/dev/null)"
+[ "$PERSONAL" = "NONE" ]; check $? "no account details" "personal data the model reports: ${PERSONAL:-not answered} (claude_home strips the account's name and email)"
 
 {
   printf '\n## What the persona model answered\n\n```\n'

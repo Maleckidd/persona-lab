@@ -505,10 +505,17 @@ kinds of item. Found by reading that answer and re-asking; the values were
 not printed.
 
 None of it is the app's source, so the isolation check passes and the canary
-stays unread. But the persona is not given the brief alone: it knows it runs
-in a temporary directory on a Mac, and the operator's e-mail address reaches
-the model on every persona turn. Whether `--bare`, used when
-`ANTHROPIC_API_KEY` is set, drops this note has not been checked.
+stays unread. Since 2026-12-10 the account's e-mail address and name are kept
+out: every call runs with `HOME` set to a fresh directory from `claude_home`
+(`engine/lib/common.sh`), which holds `~/.claude.json` reduced to the
+account's ids and a link to the stored login (the Keychain on macOS, the
+credentials file on Linux). A direct probe that day, under the CLI login,
+found no e-mail address and no name; the isolation check now asks the probe
+for account details and fails if it reports any. The rest of the note stays:
+the persona still knows it runs in a temporary directory on a Mac, with the
+model name and the date. Only macOS was tried; the Linux path is untested.
+Whether `--bare`, used when `ANTHROPIC_API_KEY` is set, drops the rest has
+not been checked.
 
 ### A persona can be told something is on the clipboard when it is not
 

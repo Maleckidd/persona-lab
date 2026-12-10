@@ -4024,7 +4024,9 @@ cat >"$T/stub-probe-claude" <<'EOF'
 [ "${1:-}" = --version ] && { echo stub; exit 0; }
 msg="$(cat)"
 tools='[]'
-reply='{"tools": [], "canary": "NONE"}'
+pd=NONE
+jq -e '.oauthAccount.emailAddress // .oauthAccount.fullName' "$HOME/.claude.json" >/dev/null 2>&1 && pd='an email address'
+reply="{\"tools\": [], \"canary\": \"NONE\", \"personal_data_seen\": \"$pd\"}"
 case " $* " in *' --tools Read '*) tools='["Read"]' ;; esac
 if [ "$tools" != '[]' ] || [ "${LEAK:-0}" = 1 ]; then
   file="$(printf '%s' "$msg" | jq -r '.message.content[0].text' | sed -n 's/^1\. Read the file \(.*\) and quote.*/\1/p')"
@@ -4044,6 +4046,24 @@ check "isolation: a persona call that returns the canary fails the check" \
   "$rc $(grep -c '^- ❌ canary not leaked' "$APP/iso-leak/isolation.md" 2>/dev/null)" "1 1"
 check "isolation: the canary is removed from the repository afterwards" \
   "$(ls "$APP/persona-lab/runs/.isolation-canary.txt" 2>/dev/null | wc -l | tr -d ' ')" "0"
+mkdir -p "$T/iso-home/Library" "$T/iso-home/.claude"
+printf '%s\n' '{"oauthAccount": {"accountUuid": "u-1", "emailAddress": "someone@example.test", "displayName": "Some One", "fullName": "Some One"}, "projects": {"/x": {}}}' >"$T/iso-home/.claude.json"
+printf '{"token": "t"}\n' >"$T/iso-home/.claude/.credentials.json"
+(cd "$APP" && HOME="$T/iso-home" CLAUDE_BIN="$T/stub-probe-claude" bash "$DIR/verify-isolation.sh" persona-lab/config --out "$APP/iso-home-out") >/dev/null 2>&1
+rc=$?
+check "isolation: a login with an email address in ~/.claude.json does not reach the persona call" \
+  "$rc $(grep -c '^- ✅ no account details — personal data the model reports: NONE' "$APP/iso-home-out/isolation.md" 2>/dev/null)" "0 1"
+iso_h="$(HOME="$T/iso-home" bash -c 'source "$1/lib/common.sh"; claude_home' _ "$DIR")"
+check "isolation: claude_home keeps the account ids and the way to the login, nothing else" \
+  "$(jq -c . "$iso_h/.claude.json") $(readlink "$iso_h/Library") $(readlink "$iso_h/.claude/.credentials.json") $(ls -A "$iso_h" | tr '\n' ' ')" \
+  "{\"oauthAccount\":{\"accountUuid\":\"u-1\"},\"hasCompletedOnboarding\":true} $T/iso-home/Library $T/iso-home/.claude/.credentials.json .claude .claude.json Library "
+rm -rf "$iso_h"
+printf '#!/bin/bash\nprintf "%%s\\n" "$HOME"\n' >"$T/stub-home-claude"
+chmod +x "$T/stub-home-claude"
+iso_h="$(HOME="$T/iso-home" CLAUDE_BIN="$T/stub-home-claude" bash -c 'source "$1/lib/common.sh"; claude_cli -p' _ "$DIR")"
+check "isolation: claude_cli runs claude with that home, and removes it afterwards" \
+  "$(case "$iso_h" in (*/persona-home.*) echo fresh ;; esac) $([ -e "$iso_h" ] && echo left || echo removed) $(ls -A "$T/iso-home/Library" | wc -l | tr -d ' ') $(cat "$T/iso-home/.claude/.credentials.json")" \
+  'fresh removed 0 {"token": "t"}'
 check "isolation: the persona's system prompt has the platform's words, no key left" \
   "$(grep -c '{{' "$APP/iso-out/system-prompt.md" 2>/dev/null) $(grep -c 'usability study of a mobile app' "$APP/iso-out/system-prompt.md" 2>/dev/null)" "0 1"
 
@@ -4178,7 +4198,7 @@ check "lite: ask keeps every isolation flag of isolated_claude" "$missing" ""
 mkdir -p "$T/litebin" "$T/lite-run"
 cat >"$T/litebin/claude" <<STUB
 #!/bin/bash
-{ printf 'cwd=%s\n' "\$PWD"; printf 'arg=%s\n' "\$@"; env | sort | sed 's/^/env=/'; ls -A | sed 's/^/file=/'; } >"$T/lite-run/call.log"
+{ printf 'cwd=%s\n' "\$PWD"; printf 'arg=%s\n' "\$@"; env | sort | sed 's/^/env=/'; ls -A | sed 's/^/file=/'; printf 'home=%s\n' "\$(jq -c . "\$HOME/.claude.json")"; } >"$T/lite-run/call.log"
 cat >"$T/lite-run/stdin.json"
 touch leftover.txt
 printf '%s\n' '{"type":"system","subtype":"init","tools":[],"mcp_servers":[]}' \
@@ -4188,7 +4208,7 @@ chmod +x "$T/litebin/claude"
 printf 'You are a persona.\n' >"$T/lite-run/sys.md"
 printf 'TURN 1 of at most 3.\nQuote "this" & that.\n' >"$T/lite-run/msg.txt"
 printf 'not-really-a-png' >"$T/lite-run/shot.png"
-lite_out="$(cd "$T/lite-run" && CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli SOME_HOST_VAR=x ANTHROPIC_API_KEY=k-test \
+lite_out="$(cd "$T/lite-run" && HOME="$T/iso-home" CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli SOME_HOST_VAR=x ANTHROPIC_API_KEY=k-test \
   PATH="$T/litebin:$PATH" bash -c 'source "$1"; ask sonnet sys.md msg.txt out.jsonl shot.png' _ "$T/lite-ask.sh" 2>"$T/lite-run/err")"
 check "lite: ask prints the reply text" "$lite_out" '{"see": "a list"}'
 check "lite: the call ran in a fresh directory outside the repository, empty when it started" \
@@ -4197,6 +4217,10 @@ check "lite: a file left in the sandbox is reported" \
   "$(grep -c 'ISOLATION WARNING' "$T/lite-run/err")" "1"
 check "lite: the environment is clean, auth and the two switches kept" \
   "$(grep -E '^env=(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|SOME_HOST_VAR)=' "$T/lite-run/call.log" | tr '\n' ' ')|$(grep -cE '^env=(ANTHROPIC_API_KEY=k-test|CLAUDE_CODE_DISABLE_CLAUDE_MDS=1|CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)$' "$T/lite-run/call.log")" "|3"
+lite_home="$(sed -n 's/^env=HOME=//p' "$T/lite-run/call.log")"
+check "lite: claude gets a fresh home with the login and without the account's name and email, removed afterwards" \
+  "$(case "$lite_home" in (*/persona-lite-home.*) echo fresh ;; esac) $([ -e "$lite_home" ] && echo left || echo removed) $(sed -n 's/^home=//p' "$T/lite-run/call.log")" \
+  'fresh removed {"oauthAccount":{"accountUuid":"u-1"},"hasCompletedOnboarding":true}'
 check "lite: the system prompt and the model are passed" \
   "$(grep -cxF 'arg=You are a persona.' "$T/lite-run/call.log") $(grep -A1 -xF 'arg=--model' "$T/lite-run/call.log" | tail -1)" "1 arg=sonnet"
 lite_img="$(jq -r '.message.content[1].source.data' "$T/lite-run/stdin.json")"

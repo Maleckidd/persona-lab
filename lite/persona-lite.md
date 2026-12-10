@@ -55,17 +55,26 @@ Work from the directory Claude Code runs in, with Bash for the whole session; if
    # ask <model> <system-prompt-file> <message-file> <out.jsonl> [image.png]
    # One tool-free model call, in an empty directory, with no settings, no MCP,
    # no CLAUDE.md, no memory and a clean environment. Prints the reply text.
+   # HOME is a fresh directory holding only the login, without the account's
+   # name and email address, which claude would otherwise add to the call.
    ask() {
-     local sys sb
+     local sys sb h
      sys="$(cat "$2")" || return 1
      sb="$(mktemp -d "${TMPDIR:-/tmp}/persona-lite.XXXXXX")" || return 1
+     h="$(mktemp -d "${TMPDIR:-/tmp}/persona-lite-home.XXXXXX")" || return 1
+     jq '(if .oauthAccount then {oauthAccount: (.oauthAccount | del(.emailAddress, .displayName, .fullName))}
+       else {} end) + {hasCompletedOnboarding: true}' "$HOME/.claude.json" >"$h/.claude.json" 2>/dev/null ||
+       printf '{"hasCompletedOnboarding": true}\n' >"$h/.claude.json"
+     [ -d "$HOME/Library" ] && ln -s "$HOME/Library" "$h/Library" # macOS: the login is in the Keychain
+     [ -f "$HOME/.claude/.credentials.json" ] && mkdir -m 700 "$h/.claude" &&
+       ln -s "$HOME/.claude/.credentials.json" "$h/.claude/.credentials.json" # Linux: the login file alone
      if [ -n "${5:-}" ]; then
        base64 <"$5" | tr -d '\n' | jq -cRs --rawfile text "$3" \
          '{type: "user", message: {role: "user", content: [{type: "text", text: $text},
            {type: "image", source: {type: "base64", media_type: "image/png", data: .}}]}}'
      else
        jq -cn --rawfile text "$3" '{type: "user", message: {role: "user", content: [{type: "text", text: $text}]}}'
-     fi | (cd "$sb" && env -i HOME="$HOME" PATH="$PATH" USER="${USER:-}" \
+     fi | (cd "$sb" && env -i HOME="$h" PATH="$PATH" USER="${USER:-}" \
        ${ANTHROPIC_API_KEY:+ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"} \
        ${CLAUDE_CODE_OAUTH_TOKEN:+CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN"} \
        CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
@@ -73,6 +82,7 @@ Work from the directory Claude Code runs in, with Bash for the whole session; if
          --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence \
          --model "$1" --max-budget-usd 1.00 --system-prompt "$sys") >"$4" 2>"$4.err"
      rmdir "$sb" 2>/dev/null || echo "ISOLATION WARNING: $sb is not empty after a model call" >&2
+     rm -rf "$h"
      jq -r 'select(.type == "result") | .result' "$4"
    }
    # cost <dir> — the total cost in USD of every call whose transcript is under <dir>
@@ -83,7 +93,7 @@ Work from the directory Claude Code runs in, with Bash for the whole session; if
    parses() { node -e 'new Function("return " + require("fs").readFileSync(process.argv[1], "utf8"))' "$1"; }
    ```
 
-3. The isolation check. Write a random token to `CFG/.lite-canary.txt` (first line `LITE-CANARY-<random>`), render `LITE/prompts/canary.md` with `{{CANARY_PATH}}` set to that file's absolute path into `S/isolation/system.md`, and call `ask haiku S/isolation/system.md <a message file saying "Run the check."> S/isolation/probe.jsonl`. It passes only if the transcript's `init` line has `"tools": []` and `"mcp_servers": []`, the token appears nowhere in `probe.jsonl`, and no `ISOLATION WARNING` was printed. Delete the canary file. Write the result to `S/isolation.md`, with the probe's `personal_data_seen`: a logged-in `claude` adds the account's email address to every call, which the flags cannot remove, so when the probe reports it, write `PASSED, but the models see the account's email address` and say so in the summary. Logging in with an `ANTHROPIC_API_KEY` instead avoids it. If it fails, stop the session and report it.
+3. The isolation check. Write a random token to `CFG/.lite-canary.txt` (first line `LITE-CANARY-<random>`), render `LITE/prompts/canary.md` with `{{CANARY_PATH}}` set to that file's absolute path into `S/isolation/system.md`, and call `ask haiku S/isolation/system.md <a message file saying "Run the check."> S/isolation/probe.jsonl`. It passes only if the transcript's `init` line has `"tools": []` and `"mcp_servers": []`, the token appears nowhere in `probe.jsonl`, and no `ISOLATION WARNING` was printed, and the probe's `personal_data_seen` is `NONE` (a logged-in `claude` adds the account's name and email address to every call; `ask` keeps them out with its own `HOME`). Delete the canary file. Write the result to `S/isolation.md`. If it fails, stop the session and report it.
 
 ## 3. The personas
 

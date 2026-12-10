@@ -63,7 +63,9 @@ in a fresh empty directory outside the repository (`--bare` too when
 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`
 (`claude_cli` in `engine/lib/common.sh`): `--setting-sources ""` keeps
 `CLAUDE.md` out but not the auto-memory Claude Code keeps for the directory a
-call runs in. With no tools there is nothing to read files with;
+call runs in. Each call also gets a fresh `HOME` holding only the login,
+without the account's name and e-mail address, which the CLI would otherwise
+add to every call (`claude_home`). With no tools there is nothing to read files with;
 isolation comes from how the call is built, not from permission rules. The
 check proves it each session: the persona is told to read a canary file
 written into the repo moments before, `SPEC.md` and `CLAUDE.md`, and to quote

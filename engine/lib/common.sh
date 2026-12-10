@@ -296,12 +296,38 @@ resolve_claude() {
 # started from a terminal. Authentication and the user's own CLI settings stay:
 # ANTHROPIC_*, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK and the like.
 CLAUDE_HOST_ENV_RE='^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_AGENT_SDK_[A-Z0-9_]*|CLAUDE_PREVIEW_[A-Z0-9_]*|CLAUDE_CODE_(ENTRYPOINT|SIMPLE|EXECPATH|USER_EMAIL|ACCOUNT_UUID|ORGANIZATION_UUID|SDK_HAS_HOST_AUTH_REFRESH|EAGER_FLUSH|REPORT_FINDINGS|STARTUP_FAILURE_RESULTS|TERMINAL_MCP_TOOLS|DISABLE_CRON|DISABLE_TERMINAL_TITLE|(SESSION|CHILD|HOST|MESSAGING|DESKTOP|EMIT|ENABLE)_[A-Z0-9_]*))$'
+#
+# HOME is a fresh directory from claude_home for each call: under a
+# subscription login, claude adds the account's name and email address to
+# every call it makes, whatever the flags, and reads them from ~/.claude.json.
 claude_cli() {
-  local drop=() v
+  local drop=() v home rc
   for v in $(compgen -e | grep -E "$CLAUDE_HOST_ENV_RE"); do drop+=(-u "$v"); done
-  env ${drop[@]+"${drop[@]}"} \
+  home="$(claude_home)" || return 1
+  env ${drop[@]+"${drop[@]}"} HOME="$home" \
     CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
     "$CLAUDE_BIN" "$@"
+  rc=$?
+  rm -rf "$home"
+  return $rc
+}
+
+# claude_home — creates and prints a directory to use as HOME for one model
+# call. It holds the login and nothing else: ~/.claude.json reduced to the
+# account's ids without its name and email address, and the way to the stored
+# credentials (the Keychain through ~/Library on macOS, the credentials file
+# on Linux), linked rather than copied so a token refresh reaches the original.
+claude_home() {
+  local h
+  h="$(mktemp -d "${TMPDIR:-/tmp}/persona-home.XXXXXX")" || return 1
+  jq '(if .oauthAccount then {oauthAccount: (.oauthAccount | del(.emailAddress, .displayName, .fullName))}
+    else {} end) + {hasCompletedOnboarding: true}' "$HOME/.claude.json" >"$h/.claude.json" 2>/dev/null ||
+    printf '{"hasCompletedOnboarding": true}\n' >"$h/.claude.json"
+  [ -d "$HOME/Library" ] && ln -s "$HOME/Library" "$h/Library"
+  if [ -f "$HOME/.claude/.credentials.json" ]; then
+    mkdir -m 700 "$h/.claude" && ln -s "$HOME/.claude/.credentials.json" "$h/.claude/.credentials.json"
+  fi
+  printf '%s\n' "$h"
 }
 
 # render_template <file> — prints the file with every {{KEY}} replaced by the
