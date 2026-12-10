@@ -53,3 +53,9 @@ The web demo, 2026-12-09, with the same two hand-written personas the engine's m
 | "Room" preselected (not planted) | found by the synthesis | reported by Maya, and the judge counted it against her need |
 
 The session's files are not published: its transcripts carry local paths and account details, like the ones the engine leaves out of `sample/`. Read it as one example, not as a rate. These personas were written knowing the defects, each ran once, and run-to-run variance alone can move a defect in or out. It shows that lite works end to end and costs less per session. It does not show that lite finds as much as the engine. Three things in this session came from the trial itself and are now in the command: a native dialog cannot be screenshotted while it is open, the browser tool only runs files inside the directory Claude Code runs in, and scripts echoed inline fill the agent's context.
+
+## Setting up an app, tried
+
+On 2026-12-10, the first step ran three times cold: a copy of the web demo's app with no config, a fresh Sonnet agent given only `/persona-lite`, about $0.20 of its own tokens and under a minute each. All three wrote a usable `brief.md` from the README and a `# Read` that matched the app's storage. The first put off the `# Read` check to the session, which never runs it; the second checked it only on an empty list. Both are now in the command, and the third checked it on a seeded state it added. Tried on one small app only.
+
+A session then ran cold on the config the third agent wrote, with `Languages: pl`, two generated personas and `--max-steps 15`: isolation passed, $0.34 in model calls and about 7 minutes, both personas wrote in Polish. Each action ran once. The agent ran one turn too early after a confirm box, saw it, and redid it; the dialog rule now counts by screenshot files instead of turns. A Polish persona on an app in English reports the English as a problem.
