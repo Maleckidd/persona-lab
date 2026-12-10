@@ -21,6 +21,7 @@ It is for a first look at a web app in an afternoon, where setting up the engine
 - No visible-text hints next to the screenshot, which the engine adds by default on the web.
 - Web only, a phone-sized viewport, mouse clicks rather than touch, and the browser's own locale.
 - The agent's own tokens are not counted in the session's cost.
+- Under a subscription login, `claude` adds the account's email address to every model call, isolated or not, and no flag removes it; the canary probe reports it and the summary says so. Under an `ANTHROPIC_API_KEY` it is not added.
 
 ## Running it
 
