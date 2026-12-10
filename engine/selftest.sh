@@ -4208,7 +4208,7 @@ chmod +x "$T/litebin/claude"
 printf 'You are a persona.\n' >"$T/lite-run/sys.md"
 printf 'TURN 1 of at most 3.\nQuote "this" & that.\n' >"$T/lite-run/msg.txt"
 printf 'not-really-a-png' >"$T/lite-run/shot.png"
-lite_out="$(cd "$T/lite-run" && HOME="$T/iso-home" CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli SOME_HOST_VAR=x ANTHROPIC_API_KEY=k-test \
+lite_out="$(cd "$T/lite-run" && TMPDIR="$T" HOME="$T/iso-home" CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli SOME_HOST_VAR=x ANTHROPIC_API_KEY=k-test \
   PATH="$T/litebin:$PATH" bash -c 'source "$1"; ask sonnet sys.md msg.txt out.jsonl shot.png' _ "$T/lite-ask.sh" 2>"$T/lite-run/err")"
 check "lite: ask prints the reply text" "$lite_out" '{"see": "a list"}'
 check "lite: the call ran in a fresh directory outside the repository, empty when it started" \
@@ -4227,7 +4227,7 @@ lite_img="$(jq -r '.message.content[1].source.data' "$T/lite-run/stdin.json")"
 check "lite: the message carries the text as written and the image as base64" \
   "$(jq -r '.message.content[0].text' "$T/lite-run/stdin.json" | sed -n 2p) $(printf '%s' "$lite_img" | base64 -d 2>/dev/null || printf '%s' "$lite_img" | base64 -D)" \
   'Quote "this" & that. not-really-a-png'
-lite_out="$(cd "$T/lite-run" && PATH="$T/litebin:$PATH" bash -c 'source "$1"; ask haiku sys.md msg.txt out2.jsonl >/dev/null 2>&1; jq -r ".message.content | length" stdin.json; cost .' _ "$T/lite-ask.sh")"
+lite_out="$(cd "$T/lite-run" && TMPDIR="$T" PATH="$T/litebin:$PATH" bash -c 'source "$1"; ask haiku sys.md msg.txt out2.jsonl >/dev/null 2>&1; jq -r ".message.content | length" stdin.json; cost .' _ "$T/lite-ask.sh")"
 check "lite: no image means one text part; cost sums every transcript" "$(printf '%s' "$lite_out" | tr '\n' ' ')" "1 0.0250"
 check "lite: the command and its prompts name no app" \
   "$(grep -ilE 'plant[ _]diary|keeptaste|juice ?shop|monstera' "$LITE"/persona-lite.md "$LITE"/prompts/*.md | sed "s|$LITE/||" | tr '\n' ' ')" ""
