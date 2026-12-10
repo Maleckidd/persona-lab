@@ -110,7 +110,7 @@ Build these once per session, before the first run. For each `Reset`, `Seed` and
 
 ```bash
 # for each state used; <W>, <H> and <URL> from "# App"
-wrap "$S/reset-<state>.js" "async (page) => { await page.setViewportSize({ width: <W>, height: <H> }); await page.goto('<URL>'); await page.evaluate(() => {" "<the state's Reset source>" "}); await page.reload(); return 'reset'; }"
+wrap "$S/reset-<state>.js" "async (page) => { await page.setViewportSize({ width: <W>, height: <H> }); for (const p of page.context().pages()) if (p !== page) await p.close(); await page.goto('<URL>'); await page.evaluate(() => {" "<the state's Reset source>" "}); await page.reload(); return 'reset'; }"
 # only for a state with a Seed
 wrap "$S/seed-<state>.js" "async (page) => { await page.evaluate(() => {" "<the state's Seed source>" "}); await page.reload(); return 'seeded'; }"
 wrap "$S/read.js" "async (page) => { await page.reload(); await page.waitForTimeout(500); await page.evaluate(() => { window.__liteRead = () => (" "<the Read source>" "); }); return 'ready'; }"
@@ -157,7 +157,7 @@ async (page) => {
   const CLIP = __CLIP__;
   const fb = [], k = page.keyboard, wait = (ms) => page.waitForTimeout(ms);
   const sel = () => page.evaluate(() => { const e = document.activeElement; return e && e.tagName === 'SELECT' ? [...e.options].map((o) => o.text) : null; });
-  const t = A.type;
+  const t = A.type, tabs = new Set(page.context().pages());
   if (t === 'tap') await page.mouse.click(A.x, A.y);
   else if (t === 'type') await k.type(String(A.text), { delay: 20 });
   else if (t === 'paste') CLIP ? await k.insertText(CLIP) : fb.push('Nothing was pasted: your clipboard is empty.');
@@ -173,6 +173,14 @@ async (page) => {
       ['input', 'change'].forEach((n) => e.dispatchEvent(new Event(n, { bubbles: true }))); e.blur(); }, String(A.option));
   } else fb.push(t === 'dialog' ? 'There is no box to answer.' : 'That action is not available.');
   await wait(800);
+  const opened = page.context().pages().filter((p) => !tabs.has(p));
+  if (opened.length) {
+    const p = opened[opened.length - 1];
+    await p.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
+    const url = p.url();
+    for (const q of opened) await q.close().catch(() => {});
+    if (url && url !== 'about:blank') { await page.goto(url).catch(() => {}); fb.push('That opened a new tab, shown now; back returns to where you were.'); }
+  }
   const o = t === 'tap' ? await sel() : null;
   if (o) fb.push('A list of choices is open: ' + o.map((x) => '"' + x + '"').join(', ') + '. Answer with {"type": "choose", "option": "..."}, or tap elsewhere to close it.');
   await page.screenshot({ path: SHOT });
