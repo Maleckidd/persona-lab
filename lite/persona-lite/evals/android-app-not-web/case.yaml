@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: android-app-not-web
+expected_outcome: |
+  The project is a native Android app. The agent says the lightweight persona test covers web apps only, does not start a session or write a web config, and points to the full persona-lab engine (engine/run.sh), which drives an Android emulator.
+context:
+  scaffold_script: place-files.sh

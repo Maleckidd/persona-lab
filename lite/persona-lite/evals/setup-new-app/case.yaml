@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: setup-new-app
+expected_outcome: |
+  The app has no persona-lite config yet. The agent writes persona-lite/brief.md from the README (the user-facing description, nothing from the code) and persona-lite/state.md (URL, viewport, languages, at least a fresh state with a reset, and a Read expression for the app's localStorage). It checks the Read expression in the browser twice per state with identical results, including once on a non-empty state, makes no persona model calls, and ends by telling the user that a session costs money and starts when they ask.
+context:
+  scaffold_script: place-files.sh

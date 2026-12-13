@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: session-given-personas
+expected_outcome: |
+  A checked config and two hand-written personas exist. The agent runs a full session: an isolation check that passes, then for each persona a reset to its start state, a state read before, tool-free persona turns on screenshots with every action performed exactly as given, a state read after, a report with the evidence rule applied and a judge verdict per need. It ends with a summary giving declared-done runs and met needs as two numbers, grouped problems with screenshot links, the cost, and what lite does not check.
+context:
+  scaffold_script: place-files.sh

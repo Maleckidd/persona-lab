@@ -4177,22 +4177,26 @@ check "check-config --live: a device whose date is not the host's warns" \
 check "check-config: no model was called, in any of the checks above" \
   "$(ls "$T/cc/model-called" 2>/dev/null | wc -l | tr -d ' ')" "0"
 
-# --- lite: the instructions-only mode, against a stand-in CLI -------------------------------------
-# lite/persona-lite.md carries its own model helper, ask(), as a code block the
-# agent copies verbatim. These checks run that block as written: it must keep
-# the isolation of isolated_claude (no tools, no MCP, no settings, no CLAUDE.md,
-# no memory, an empty directory) and add a clean environment on top.
-LITE="$(cd "$DIR/.." && pwd)/lite"
-check "lite: the command and its five prompts are there" \
-  "$(for f in persona-lite.md prompts/persona.md prompts/generator.md prompts/judge.md prompts/report.md prompts/canary.md; do [ -f "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
-sed -n '/^   # ask <model> <system-prompt-file>/,/^   cost() /p' "$LITE/persona-lite.md" | sed 's/^   //' >"$T/lite-ask.sh"
-check "lite: the ask helper is a block that parses" \
-  "$(grep -c '^ask() {$' "$T/lite-ask.sh") $(grep -c '^cost() ' "$T/lite-ask.sh") $(bash -n "$T/lite-ask.sh" 2>&1 && echo ok)" "1 1 ok"
+# --- lite: the persona-lite skill, against a stand-in CLI ----------------------------------------
+# lite/persona-lite/ is a Claude Code skill. Its model helper, scripts/ask.sh, is
+# the only way a persona, report or verdict reaches a model. These checks run it
+# as shipped: it must keep the isolation of isolated_claude (no tools, no MCP,
+# no settings, no CLAUDE.md, no memory, an empty directory) and add a clean
+# environment on top.
+LITE="$(cd "$DIR/.." && pwd)/lite/persona-lite"
+check "lite: the skill, its scripts, its rig and its five prompts are there" \
+  "$(for f in SKILL.md references/setup.md scripts/ask.sh scripts/cost.sh scripts/wrap.sh scripts/fill-rig.sh scripts/render.sh scripts/start-run.sh scripts/turn.sh scripts/finish.sh scripts/json-from-reply.js assets/rig.js assets/prompts/persona.md assets/prompts/generator.md assets/prompts/judge.md assets/prompts/report.md assets/prompts/canary.md; do [ -f "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
+check "lite: the scripts are executable and parse" \
+  "$(for f in "$LITE"/scripts/*.sh; do { [ -x "$f" ] && bash -n "$f"; } || printf '%s ' "${f##*/}"; done)" ""
+check "lite: every script the skill names is in allowed-tools, by the skill directory" \
+  "$(for f in ask cost wrap fill-rig render start-run turn finish; do grep -q "^allowed-tools:.*Bash(\"\${CLAUDE_SKILL_DIR}/scripts/$f.sh\" \*)" "$LITE/SKILL.md" || printf '%s ' "$f"; done)" ""
+check "lite: SKILL.md names no file of the skill that does not exist" \
+  "$(grep -oE '\$\{CLAUDE_SKILL_DIR\}/[A-Za-z0-9_./-]+' "$LITE/SKILL.md" | sed 's|^\${CLAUDE_SKILL_DIR}/||; s/[.]$//' | sort -u | while read -r f; do [ -e "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
 missing=""
 for flag in '--tools ""' '--strict-mcp-config' '--setting-sources ""' '--no-session-persistence' \
   'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1' 'CLAUDE_CODE_DISABLE_AUTO_MEMORY=1'; do
   grep -qF -- "$flag" "$DIR/lib/common.sh" || missing="$missing engine:$flag"
-  grep -qF -- "$flag" "$T/lite-ask.sh" || missing="$missing lite:$flag"
+  grep -qF -- "$flag" "$LITE/scripts/ask.sh" || missing="$missing lite:$flag"
 done
 check "lite: ask keeps every isolation flag of isolated_claude" "$missing" ""
 mkdir -p "$T/litebin" "$T/lite-run"
@@ -4209,7 +4213,7 @@ printf 'You are a persona.\n' >"$T/lite-run/sys.md"
 printf 'TURN 1 of at most 3.\nQuote "this" & that.\n' >"$T/lite-run/msg.txt"
 printf 'not-really-a-png' >"$T/lite-run/shot.png"
 lite_out="$(cd "$T/lite-run" && TMPDIR="$T" HOME="$T/iso-home" CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli SOME_HOST_VAR=x ANTHROPIC_API_KEY=k-test \
-  PATH="$T/litebin:$PATH" bash -c 'source "$1"; ask sonnet sys.md msg.txt out.jsonl shot.png' _ "$T/lite-ask.sh" 2>"$T/lite-run/err")"
+  PATH="$T/litebin:$PATH" "$LITE/scripts/ask.sh" sonnet sys.md msg.txt out.jsonl shot.png 2>"$T/lite-run/err")"
 check "lite: ask prints the reply text" "$lite_out" '{"see": "a list"}'
 check "lite: the call ran in a fresh directory outside the repository, empty when it started" \
   "$(grep -c '^cwd=.*/persona-lite\.' "$T/lite-run/call.log") $(grep -c "^cwd=$(cd "$DIR/.." && pwd)" "$T/lite-run/call.log") $(grep -c '^file=' "$T/lite-run/call.log")" "1 0 0"
@@ -4227,21 +4231,130 @@ lite_img="$(jq -r '.message.content[1].source.data' "$T/lite-run/stdin.json")"
 check "lite: the message carries the text as written and the image as base64" \
   "$(jq -r '.message.content[0].text' "$T/lite-run/stdin.json" | sed -n 2p) $(printf '%s' "$lite_img" | base64 -d 2>/dev/null || printf '%s' "$lite_img" | base64 -D)" \
   'Quote "this" & that. not-really-a-png'
-lite_out="$(cd "$T/lite-run" && TMPDIR="$T" PATH="$T/litebin:$PATH" bash -c 'source "$1"; ask haiku sys.md msg.txt out2.jsonl >/dev/null 2>&1; jq -r ".message.content | length" stdin.json; cost .' _ "$T/lite-ask.sh")"
+lite_out="$(cd "$T/lite-run" && TMPDIR="$T" PATH="$T/litebin:$PATH" "$LITE/scripts/ask.sh" haiku sys.md msg.txt out2.jsonl >/dev/null 2>&1; jq -r ".message.content | length" "$T/lite-run/stdin.json"; "$LITE/scripts/cost.sh" "$T/lite-run")"
 check "lite: no image means one text part; cost sums every transcript" "$(printf '%s' "$lite_out" | tr '\n' ' ')" "1 0.0250"
-check "lite: the command and its prompts name no app" \
-  "$(grep -ilE 'plant[ _]diary|keeptaste|juice ?shop|monstera' "$LITE"/persona-lite.md "$LITE"/prompts/*.md | sed "s|$LITE/||" | tr '\n' ' ')" ""
-awk '/^### The rig snippet/{f=1} f && /^```js$/{c=1; next} c && /^```$/{exit} c' "$LITE/persona-lite.md" >"$T/lite-rig.js"
+# evals/ is test data, not part of the skill: its input projects are copies of the web demo.
+check "lite: the skill names no app, outside its test cases" \
+  "$(grep -rilE --exclude-dir=evals 'plant[ _]diary|keeptaste|juice ?shop|monstera' "$LITE" | sed "s|$LITE/||" | tr '\n' ' ')" ""
 check "lite: the rig snippet has its three placeholders, once each" \
-  "$(for p in __ACTION__ __SHOT__ __CLIP__; do grep -c "$p" "$T/lite-rig.js"; done | tr '\n' ' ')" "1 1 1 "
-lite_act="$(jq -cn --arg t 'a $1 & \ "quote" /x/' '{type: "type", text: $t}')"
-A="$lite_act" SHOT='"/r/shots/shot-002.png"' CLIP='null' \
-  perl -pe 's/__ACTION__/$ENV{A}/; s/__SHOT__/$ENV{SHOT}/; s/__CLIP__/$ENV{CLIP}/' "$T/lite-rig.js" >"$T/lite-rig-now.js"
-check "lite: filling the rig puts the action in byte for byte" \
-  "$(sed -n 2p "$T/lite-rig-now.js")" "  const A = $lite_act;"
+  "$(for p in __ACTION__ __SHOT__ __CLIP__; do grep -c "$p" "$LITE/assets/rig.js"; done | tr '\n' ' ')" "1 1 1 "
+mkdir -p "$T/lite-rig"
+lite_act="$(jq -cn --arg t 'a $1 & \ "quote" /x/ __SHOT__' '{type: "type", text: $t}')"
+printf 'shot-001\t%s\tfalse\t-\n' '{"type":"tap","x":1,"y":2}' >"$T/lite-rig/actions.log"
+printf 'shot-002\t%s\tfalse\t-\n' "$lite_act" >>"$T/lite-rig/actions.log"
 if command -v node >/dev/null 2>&1; then
-  check "lite: the filled rig snippet is a function that parses" \
-    "$(node -e 'new Function("return " + require("fs").readFileSync(process.argv[1], "utf8")); console.log("ok")' "$T/lite-rig-now.js" 2>&1)" "ok"
+  "$LITE/scripts/fill-rig.sh" "$T/lite-rig/now.js" "$T/lite-rig/actions.log" "/r/shots/shot-003.png" >"$T/lite-rig/out" 2>&1
+  check "lite: fill-rig puts the last action in byte for byte, and the shot and an empty clipboard" \
+    "$? $(sed -n 2p "$T/lite-rig/now.js")|$(sed -n 3,4p "$T/lite-rig/now.js" | tr '\n' '|')" \
+    "0   const A = $lite_act;|  const SHOT = \"/r/shots/shot-003.png\";|  const CLIP = null;|"
+  "$LITE/scripts/fill-rig.sh" "$T/lite-rig/now2.js" "$T/lite-rig/actions.log" "/r/s.png" "Paste 'this' \\ \"too\"" >/dev/null 2>&1
+  check "lite: fill-rig passes the clipboard as a JSON string" \
+    "$(sed -n 4p "$T/lite-rig/now2.js")" "  const CLIP = $(jq -n --arg c "Paste 'this' \\ \"too\"" '$c');"
+  printf 'shot-003\tnot json\tfalse\t-\n' >>"$T/lite-rig/actions.log"
+  "$LITE/scripts/fill-rig.sh" "$T/lite-rig/now3.js" "$T/lite-rig/actions.log" "/r/s.png" >/dev/null 2>&1
+  check "lite: fill-rig refuses a line with no action" "$?" "1"
+  printf 'localStorage.clear()' >"$T/lite-rig/reset.js"
+  "$LITE/scripts/wrap.sh" "$T/lite-rig/w.js" "async (page) => { await page.evaluate(() => {" "$T/lite-rig/reset.js" "}); return 'reset'; }"
+  check "lite: wrap builds a script around a source, byte for byte" \
+    "$? $(sed -n 2p "$T/lite-rig/w.js")" "0 localStorage.clear()"
+  "$LITE/scripts/wrap.sh" "$T/lite-rig/w2.js" "async (page) => { await page.evaluate(() => {" "$T/lite-rig/reset.js" "}" 2>"$T/lite-rig/w2.err"
+  check "lite: wrap fails on a script that does not parse" "$? $(grep -c 'DOES NOT PARSE' "$T/lite-rig/w2.err")" "1 1"
+fi
+check "lite: Storage: memory is defined in the config format and read without a reload in the session" \
+  "$(grep -c 'Storage: memory' "$LITE/references/setup.md") $(grep -c 'leave .await page.reload(); await page.waitForTimeout(500); . out of .read.js.' "$LITE/SKILL.md")" "2 1"
+# The run scripts: render, start-run, turn and finish, against a stand-in CLI
+# that answers by the system prompt it is given (persona, report or judge).
+# ask.sh runs it under env -i, so it reads its answers from its own directory.
+if command -v node >/dev/null 2>&1; then
+  mkdir -p "$T/litebin2" "$T/lite-s"
+  cat >"$T/litebin2/claude" <<'STUB'
+#!/bin/bash
+LITE_STUB_DIR="$(cd "$(dirname "$0")" && pwd)"
+sys=""
+while [ "$#" -gt 0 ]; do [ "$1" = "--system-prompt" ] && { sys="$2"; shift; }; shift; done
+cat >/dev/null
+case "$sys" in
+  *"write your report"*) r="$(cat "$LITE_STUB_DIR/report.md")" ;;
+  *"You check the result"*) r="$(cat "$LITE_STUB_DIR/judge.txt")" ;;
+  *) n="$(cat "$LITE_STUB_DIR/n" 2>/dev/null || echo 0)"; n=$((n + 1)); printf '%s' "$n" >"$LITE_STUB_DIR/n"
+     r="$(cat "$LITE_STUB_DIR/turn-$n.txt")" ;;
+esac
+printf '%s\n' '{"type":"system","subtype":"init","tools":[],"mcp_servers":[]}'
+jq -cn --arg r "$r" '{type: "result", result: $r, total_cost_usd: 0.01}'
+STUB
+  chmod +x "$T/litebin2/claude"
+  SD="$T/litebin2"
+  # render
+  printf 'A {{X}} and {{Y}}, again {{X}}.\n' >"$T/lite-s/tpl.md"
+  printf 'from {{a}} file\n' >"$T/lite-s/val.txt"
+  "$LITE/scripts/render.sh" "$T/lite-s/tpl.md" "$T/lite-s/out.md" X=one Y=@"$T/lite-s/val.txt"
+  check "lite: render fills every placeholder, from a value or a file, in one pass" \
+    "$? $(cat "$T/lite-s/out.md")" "0 A one and from {{a}} file, again one."
+  "$LITE/scripts/render.sh" "$T/lite-s/tpl.md" "$T/lite-s/out2.md" X=one 2>"$T/lite-s/render.err"
+  check "lite: render fails and names a placeholder left unfilled" "$? $(cat "$T/lite-s/render.err")" "1 UNFILLED: Y "
+  # start-run
+  S2="$T/lite-s/S"; mkdir -p "$S2"
+  jq -n '{personas: [{id: "ann", name: "Ann, 40", language: "en", needs: ["Add the fern", "Water the basil"],
+    materials: "The fern is called Fern.", patience: {max_steps: 6}, start_state: "fresh", expect: ["SECRET-EXPECT"]}]}' >"$S2/personas.json"
+  printf 'An app for plants.\n' >"$T/lite-s/brief.md"
+  lite_clip="Fern 'x' \"y\" \\ done"
+  sr="$(TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/start-run.sh" "$S2" ann "$T/lite-s/brief.md" "You open it for the first time." 390x844 20 "$lite_clip")"
+  check "lite: start-run keeps the start state's clipboard for the rig, byte for byte" \
+    "$(cat "$S2/ann/clipboard.txt")" "$lite_clip"
+  check "lite: start-run caps the turns at the persona's patience and drops what the persona must not see" \
+    "$(printf '%s' "$sr" | jq -c '[.cap, .start_state]') $(grep -c 'SECRET-EXPECT\|start_state\|"id"' "$S2/ann/system.md") $(grep -c 'You open it for the first time\.' "$S2/ann/system.md") $(grep -c '{{' "$S2/ann/system.md")" \
+    '[6,"fresh"] 0 1 0'
+  R2="$S2/ann"
+  printf 'png-1' >"$R2/shots/shot-001.png"
+  printf '%s' 'Sure. {"see": "a list", "do": "tap Add", "surprise": "", "friction": false, "need_no": 1, "action": {"type": "type", "text": "a $1 & \\ \"q\" __SHOT__"}} done' >"$SD/turn-1.txt"
+  printf 'I am not sure what to do.' >"$SD/turn-2.txt"
+  printf '%s' '{"see": "saved", "do": "stop", "surprise": "odd", "friction": true, "need_no": 0, "action": {"type": "done", "reason": "both done"}}' >"$SD/turn-3.txt"
+  printf 'The last tap did nothing.\n' >"$R2/feedback.txt"
+  t1="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/turn.sh" "$R2" 1 6 sonnet)"
+  check "lite: turn sends the turn, the feedback and the screenshot's name, then empties the feedback" \
+    "$(sed -n 1p "$R2/turns/001.txt")|$(grep -c 'The last tap did nothing' "$R2/turns/001.txt")|$(grep -c 'screenshot \[shot-001\] is attached' "$R2/turns/001.txt")|$(wc -c <"$R2/feedback.txt" | tr -d ' ')" \
+    "TURN 1 of at most 6.|1|1|0"
+  check "lite: turn logs the action copied from the reply, byte for byte, with the feedback it was given" \
+    "$(cut -f2 "$R2/actions.log")|$(cut -f4 "$R2/actions.log")|$(printf '%s' "$t1" | jq -c '[.shot, .end, (.next_shot | endswith("/shots/shot-002.png"))]')" \
+    "$(jq -c .action <<<'{"action": {"type": "type", "text": "a $1 & \\ \"q\" __SHOT__"}}')|The last tap did nothing.|[\"shot-001\",false,true]"
+  check "lite: turn writes the persona's note to its history" \
+    "$(cat "$R2/history.txt")" "[shot-001] I saw: a list | I did: tap Add"
+  check "lite: turn fills the rig with the logged action, the next shot and the run's clipboard" \
+    "$(printf '%s' "$t1" | jq -r '.rig | endswith("/ann/rig.js")')|$(sed -n 2p "$R2/rig.js")|$(sed -n 3p "$R2/rig.js" | grep -c '/ann/shots/shot-002.png";$')|$(sed -n 4p "$R2/rig.js")" \
+    "true|  const A = $(cut -f2 "$R2/actions.log");|1|  const CLIP = $(jq -n --arg c "$lite_clip" '$c');"
+  printf 'png-2' >"$R2/shots/shot-002.png"
+  lite_rig_out='A list of choices is open: "Fern'"'"'s pot", "Basil". Answer with {"type": "choose", "option": "..."}.'
+  t2="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/turn.sh" "$R2" 2 6 sonnet "$lite_rig_out")"
+  check "lite: turn hands the previous rig result to the persona, byte for byte" \
+    "$(grep -cxF "$lite_rig_out" "$R2/turns/002.txt")" "1"
+  check "lite: a reply with no action is not performed: the screenshot is copied and the persona told" \
+    "$(printf '%s' "$t2" | jq -r .invalid) $(cat "$R2/shots/shot-003.png") $(grep -c 'not a valid JSON object' "$R2/feedback.txt") $(grep -c . "$R2/actions.log")" \
+    "true png-2 1 1"
+  t3="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/turn.sh" "$R2" 3 6 sonnet)"
+  check "lite: done ends the run, and the note about the invalid reply reached the persona" \
+    "$(printf '%s' "$t3" | jq -c '[.end, .action.type, .rig]') $(grep -c 'not a valid JSON object' "$R2/turns/003.txt") $(sed -n 2p "$R2/history.txt")" \
+    '[true,"done",null] 1 [shot-003] I saw: saved | I did: stop | Surprise: odd'
+  # finish
+  printf '# Plants\nnone\n' >"$R2/state-before.md"
+  printf '# Plants\n- Fern\n' >"$R2/state-after.md"
+  printf '%s\n' '# Ann, 40' '' '## How it went' 'I added the fern. The basil I did not find.' '' '## Problems' \
+    '- **[major]** Watering was hidden [shot-001]' '- **[minor]** No unit on the interval' '- **[minor]** A ghost [shot-009]' \
+    '' '## Wishes' '- A water button [shot-003]' '' '## Final remarks' '- No shot needed here' >"$SD/report.md"
+  printf '%s' 'Here: {"needs": [{"need": "fern", "verdict": "met", "claimed": true, "evidence": "- Fern", "note": ""}, {"need": "basil", "verdict": "not_met", "claimed": true, "evidence": "", "note": ""}]}' >"$SD/judge.txt"
+  oc="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet 2>"$T/lite-s/finish.err")"
+  check "lite: finish drops problems and wishes that cite no screenshot of the run, and keeps the rest" \
+    "$(grep -c 'Watering was hidden\|A water button\|No shot needed here' "$R2/report.md") $(sed -n '/^## Dropped by the evidence rule/,$p' "$R2/report.md" | grep -c 'No unit\|A ghost')" "3 2"
+  check "lite: the judge gets the numbered needs, the claim, the report's first section and both states" \
+    "$(grep -cE '^(1\. Add the fern|2\. Water the basil|Outcome: done: both done|I added the fern\..*|State before:|State after:|- Fern)$' "$R2/judge-input.md") $(grep -cE 'Problems|SECRET-EXPECT' "$R2/judge-input.md")" "7 0"
+  check "lite: finish writes outcome.json: three turns, the verdicts, overclaimed, the cost" \
+    "$(printf '%s' "$oc" | jq -c '[.outcome, .reason, .turns, [.needs[].verdict], .self_report, .cost_usd]')" \
+    '["done","both done",3,["met","not_met"],"overclaimed",0.05]'
+  LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet >/dev/null 2>"$T/lite-s/finish2.err"
+  check "lite: running finish again keeps the earlier verdict's transcript" \
+    "$([ -f "$R2/judge.1.jsonl" ] && [ -f "$R2/judge.jsonl" ] && echo kept) $(grep -c 'kept as' "$T/lite-s/finish2.err")" "kept 1"
+  printf 'no json here' >"$SD/judge.txt"
+  LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "x" sonnet >/dev/null 2>"$T/lite-s/finish3.err"
+  check "lite: finish fails when the judge gives no verdicts" "$? $(grep -c 'the judge gave no' "$T/lite-s/finish3.err")" "1 1"
 fi
 lite_cfg="$(cd "$DIR/.." && pwd)/examples/web-demo/persona-lite"
 check "lite: the web demo's lite config points at files that exist" \
