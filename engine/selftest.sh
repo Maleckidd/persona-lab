@@ -4380,6 +4380,8 @@ STUB
   check "lite: the verdict is what two judges agree on, its note from one of them; with no two alike, partly if any saw something" \
     "$(printf '%s' "$oc2" | jq -c '[[.needs[].verdict], [.needs[].claimed], (.needs[0].note == "two" or .needs[0].note == "three")]')" \
     '[["partly","partly"],[true,false],true]'
+  [ "$(printf '%s' "$oc2" | jq -c '[.needs[].verdict]')" = '["partly","partly"]' ] ||
+    printf '      votes: %s; locks: %s\n' "$(printf '%s' "$oc2" | jq -c '[.needs[].votes]')" "$(ls "$SD" | grep jlock | tr '\n' ' ')"
   rm -f "$SD"/judge-[123].txt; rm -rf "$SD"/jlock-*
   printf 'no json here' >"$SD/judge-2.txt"
   oc3="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet 2>/dev/null)"
