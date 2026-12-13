@@ -45,6 +45,8 @@ This check is part of setup, not of the session: a session never re-checks it, a
 
 The app's server must be running; the user starts it. If `URL` does not answer, say so and stop, with setup not done.
 
+The browser tool must find its own browser. The Playwright MCP server pins a Playwright version and looks for that version's Chromium; started as `@playwright/mcp@latest`, a new release can want one the machine does not have, and the first browser call fails with `Executable doesn't exist at …`. Tell the user to install the matching one with that version's own CLI, `npx playwright@$(npm view @playwright/mcp@latest dependencies.playwright) install chromium`, and stop, with setup not done.
+
 Build the check from files, the same way a session builds its scripts, so that the code you run is the code in `state.md`. Work in `CFG/runs/lite-check/` (inside the directory Claude Code runs in, where the browser may read files, and git-ignored with the rest of `runs/`), and leave it there: a repository's permission rules may ask before any `rm`. Save each code block verbatim with the Write tool (`<state>-reset.js`, `<state>-seed.js`, `read.js`); a script given as a path is used as it is. Then build:
 
 ```bash
