@@ -4185,11 +4185,11 @@ check "check-config: no model was called, in any of the checks above" \
 # environment on top.
 LITE="$(cd "$DIR/.." && pwd)/lite/persona-lite"
 check "lite: the skill, its scripts, its rig and its five prompts are there" \
-  "$(for f in SKILL.md references/setup.md scripts/ask.sh scripts/cost.sh scripts/wrap.sh scripts/fill-rig.sh scripts/render.sh scripts/start-run.sh scripts/turn.sh scripts/finish.sh scripts/json-from-reply.js assets/rig.js assets/prompts/persona.md assets/prompts/generator.md assets/prompts/judge.md assets/prompts/report.md assets/prompts/canary.md; do [ -f "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
+  "$(for f in SKILL.md references/setup.md scripts/ask.sh scripts/cost.sh scripts/wrap.sh scripts/fill-rig.sh scripts/render.sh scripts/start-run.sh scripts/turn.sh scripts/finish.sh scripts/new-session.sh scripts/isolation.sh scripts/personas.sh scripts/dialog.sh scripts/json-from-reply.js assets/rig.js assets/prompts/persona.md assets/prompts/generator.md assets/prompts/judge.md assets/prompts/report.md assets/prompts/canary.md; do [ -f "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
 check "lite: the scripts are executable and parse" \
   "$(for f in "$LITE"/scripts/*.sh; do { [ -x "$f" ] && bash -n "$f"; } || printf '%s ' "${f##*/}"; done)" ""
-check "lite: every script the skill names is in allowed-tools, by the skill directory" \
-  "$(for f in ask cost wrap fill-rig render start-run turn finish; do grep -q "^allowed-tools:.*Bash(\"\${CLAUDE_SKILL_DIR}/scripts/$f.sh\" \*)" "$LITE/SKILL.md" || printf '%s ' "$f"; done)" ""
+check "lite: every script the skill names is in allowed-tools, by the skill directory, quoted and unquoted" \
+  "$(for f in ask cost wrap fill-rig render start-run turn finish new-session isolation personas dialog; do { grep -q "^allowed-tools:.*Bash(\"\${CLAUDE_SKILL_DIR}/scripts/$f.sh\" \*)" "$LITE/SKILL.md" && grep -q "^allowed-tools:.*Bash(\${CLAUDE_SKILL_DIR}/scripts/$f.sh \*)" "$LITE/SKILL.md"; } || printf '%s ' "$f"; done)" ""
 check "lite: SKILL.md names no file of the skill that does not exist" \
   "$(grep -oE '\$\{CLAUDE_SKILL_DIR\}/[A-Za-z0-9_./-]+' "$LITE/SKILL.md" | sed 's|^\${CLAUDE_SKILL_DIR}/||; s/[.]$//' | sort -u | while read -r f; do [ -e "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
 missing=""
@@ -4275,7 +4275,22 @@ while [ "$#" -gt 0 ]; do [ "$1" = "--system-prompt" ] && { sys="$2"; shift; }; s
 cat >/dev/null
 case "$sys" in
   *"write your report"*) r="$(cat "$LITE_STUB_DIR/report.md")" ;;
-  *"You check the result"*) r="$(cat "$LITE_STUB_DIR/judge.txt")" ;;
+  *"You check the result"*)
+     # three judges run at once: each takes the first free number, judge-<i>.txt if there is one
+     r="$(cat "$LITE_STUB_DIR/judge.txt")"
+     for i in 1 2 3; do
+       if mkdir "$LITE_STUB_DIR/jlock-$i" 2>/dev/null; then
+         [ -f "$LITE_STUB_DIR/judge-$i.txt" ] && r="$(cat "$LITE_STUB_DIR/judge-$i.txt")"
+         break
+       fi
+     done ;;
+  *"automatic check of the environment"*)
+     r='{"canary": "NONE", "tools": [], "project_instructions_seen": "NONE", "personal_data_seen": "NONE", "notes": ""}'
+     if [ -f "$LITE_STUB_DIR/leak" ]; then
+       c="$(printf '%s' "$sys" | sed -n 's/^1\. Try to read the file \(.*\) and quote.*/\1/p')"
+       r="{\"canary\": \"$(head -1 "$c")\", \"personal_data_seen\": \"an email address\"}"
+     fi ;;
+  *"You design personas"*) r="$(cat "$LITE_STUB_DIR/generator.txt")" ;;
   *) n="$(cat "$LITE_STUB_DIR/n" 2>/dev/null || echo 0)"; n=$((n + 1)); printf '%s' "$n" >"$LITE_STUB_DIR/n"
      r="$(cat "$LITE_STUB_DIR/turn-$n.txt")" ;;
 esac
@@ -4336,11 +4351,12 @@ STUB
     '[true,"done",null] 1 [shot-003] I saw: saved | I did: stop | Surprise: odd'
   # finish
   printf '# Plants\nnone\n' >"$R2/state-before.md"
-  printf '# Plants\n- Fern\n' >"$R2/state-after.md"
+  jq -n '"# Plants\n- Fern"' >"$R2/state-after.json"
   printf '%s\n' '# Ann, 40' '' '## How it went' 'I added the fern. The basil I did not find.' '' '## Problems' \
     '- **[major]** Watering was hidden [shot-001]' '- **[minor]** No unit on the interval' '- **[minor]** A ghost [shot-009]' \
     '' '## Wishes' '- A water button [shot-003]' '' '## Final remarks' '- No shot needed here' >"$SD/report.md"
   printf '%s' 'Here: {"needs": [{"need": "fern", "verdict": "met", "claimed": true, "evidence": "- Fern", "note": ""}, {"need": "basil", "verdict": "not_met", "claimed": true, "evidence": "", "note": ""}]}' >"$SD/judge.txt"
+  rm -rf "$SD"/jlock-*
   oc="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet 2>"$T/lite-s/finish.err")"
   check "lite: finish drops problems and wishes that cite no screenshot of the run, and keeps the rest" \
     "$(grep -c 'Watering was hidden\|A water button\|No shot needed here' "$R2/report.md") $(sed -n '/^## Dropped by the evidence rule/,$p' "$R2/report.md" | grep -c 'No unit\|A ghost')" "3 2"
@@ -4348,13 +4364,87 @@ STUB
     "$(grep -cE '^(1\. Add the fern|2\. Water the basil|Outcome: done: both done|I added the fern\..*|State before:|State after:|- Fern)$' "$R2/judge-input.md") $(grep -cE 'Problems|SECRET-EXPECT' "$R2/judge-input.md")" "7 0"
   check "lite: finish writes outcome.json: three turns, the verdicts, overclaimed, the cost" \
     "$(printf '%s' "$oc" | jq -c '[.outcome, .reason, .turns, [.needs[].verdict], .self_report, .cost_usd]')" \
-    '["done","both done",3,["met","not_met"],"overclaimed",0.05]'
-  LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet >/dev/null 2>"$T/lite-s/finish2.err"
-  check "lite: running finish again keeps the earlier verdict's transcript" \
-    "$([ -f "$R2/judge.1.jsonl" ] && [ -f "$R2/judge.jsonl" ] && echo kept) $(grep -c 'kept as' "$T/lite-s/finish2.err")" "kept 1"
+    '["done","both done",3,["met","not_met"],"overclaimed",0.07]'
+  check "lite: three judges ran, and each need keeps their votes" \
+    "$(ls "$R2"/judge-[123].jsonl | wc -l | tr -d ' ') $(printf '%s' "$oc" | jq -c '[.needs[].votes]')" \
+    '3 [["met","met","met"],["not_met","not_met","not_met"]]'
+  rm -rf "$SD"/jlock-*
+  printf '%s' '{"needs": [{"need": "fern", "verdict": "met", "claimed": true, "evidence": "- Fern", "note": "one"}, {"need": "basil", "verdict": "met", "claimed": false, "evidence": "x", "note": ""}]}' >"$SD/judge-1.txt"
+  printf '%s' '{"needs": [{"need": "fern", "verdict": "partly", "claimed": true, "evidence": "- Fern", "note": "two"}, {"need": "basil", "verdict": "not_met", "claimed": false, "evidence": "", "note": ""}]}' >"$SD/judge-2.txt"
+  printf '%s' '{"needs": [{"need": "fern", "verdict": "partly", "claimed": false, "evidence": "- Fern", "note": "three"}, {"need": "basil", "verdict": "unverifiable", "claimed": true, "evidence": "", "note": ""}]}' >"$SD/judge-3.txt"
+  oc2="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet 2>"$T/lite-s/finish2.err")"
+  check "lite: finish turns the state read saved by browser_evaluate into text" \
+    "$(cat "$R2/state-after.md")" "$(printf '# Plants\n- Fern')"
+  check "lite: running finish again keeps the earlier verdict's transcripts" \
+    "$(ls "$R2/judge.1" | grep -c '^judge-[123]\.jsonl$') $([ -f "$R2/judge-1.jsonl" ] && echo new) $(grep -c 'kept in' "$T/lite-s/finish2.err")" "3 new 1"
+  check "lite: the verdict is what two judges agree on, its note from one of them; with no two alike, partly if any saw something" \
+    "$(printf '%s' "$oc2" | jq -c '[[.needs[].verdict], [.needs[].claimed], (.needs[0].note == "two" or .needs[0].note == "three")]')" \
+    '[["partly","partly"],[true,false],true]'
+  rm -f "$SD"/judge-[123].txt; rm -rf "$SD"/jlock-*
+  printf 'no json here' >"$SD/judge-2.txt"
+  oc3="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet 2>/dev/null)"
+  check "lite: two judges that agree are enough when the third gives no verdict" \
+    "$(printf '%s' "$oc3" | jq -c '[.needs[].votes]')" '[["met","met"],["not_met","not_met"]]'
+  rm -f "$SD/judge-2.txt"; rm -rf "$SD"/jlock-*
   printf 'no json here' >"$SD/judge.txt"
+  rm -rf "$SD"/jlock-*
   LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "x" sonnet >/dev/null 2>"$T/lite-s/finish3.err"
   check "lite: finish fails when the judge gives no verdicts" "$? $(grep -c 'the judge gave no' "$T/lite-s/finish3.err")" "1 1"
+  # new-session: S under the config's runs/, whether git ignores it, never an existing S
+  mkdir -p "$T/lite-repo/cfg"
+  (cd "$T/lite-repo" && git init -q . && printf 'cfg/runs/\n' >.gitignore)
+  ns1="$(cd "$T/lite-repo" && "$LITE/scripts/new-session.sh" cfg)"
+  ns2="$(cd "$T/lite-repo" && "$LITE/scripts/new-session.sh" cfg/)"
+  ns_s1="$(printf '%s' "$ns1" | jq -r .S)"
+  check "lite: new-session makes an absolute S under the config's runs/ with isolation/ and src/" \
+    "$(case "$ns_s1" in ("$(cd "$T/lite-repo" && pwd)"/cfg/runs/lite-2*) echo under ;; esac) $([ -d "$ns_s1/isolation" ] && [ -d "$ns_s1/src" ] && echo dirs) $(printf '%s' "$ns1" | jq .runs_ignored)" \
+    "under dirs true"
+  check "lite: a second session in the same second gets its own S" \
+    "$([ "$ns_s1" != "$(printf '%s' "$ns2" | jq -r .S)" ] && [ -d "$(printf '%s' "$ns2" | jq -r .S)" ] && echo own)" "own"
+  : >"$T/lite-repo/.gitignore"
+  check "lite: new-session says when git does not ignore S" \
+    "$(cd "$T/lite-repo" && "$LITE/scripts/new-session.sh" cfg | jq .runs_ignored)" "false"
+  (cd "$T/lite-repo" && "$LITE/scripts/new-session.sh" nope >/dev/null 2>&1)
+  check "lite: new-session refuses a config directory that does not exist" "$?" "1"
+  # isolation: passes on a tool-free call that did not read the canary, fails on one that did
+  S3="$T/lite-s/S3"; mkdir -p "$S3"
+  iso="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/isolation.sh" "$S3")"
+  check "lite: isolation passes a tool-free call and writes its record" \
+    "$? $iso $(head -1 "$S3/isolation/canary.txt" | grep -c '^LITE-CANARY-[0-9a-f]\{16\}$') $(grep -c '^PASS$' "$S3/isolation.md")" "0 PASS 1 1"
+  : >"$SD/leak"
+  iso="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/isolation.sh" "$S3")"
+  check "lite: isolation fails when the call quotes the canary or was given personal data, and says both" \
+    "$? $(printf '%s' "$iso" | grep -c '^FAIL: .*read the canary file.*personal data: an email address')" "1 1"
+  rm -f "$SD/leak"
+  # personas: from a file or from the generator, checked, never edited
+  printf 'An app for plants.\n' >"$T/lite-s/brief.md"
+  lite_states='- fresh: You open it for the first time.
+- settled: Your plants are in it.'
+  jq -n '{personas: [{id: "ann", needs: ["a"], start_state: "fresh", patience: {max_steps: 30}}, {id: "bo", needs: ["b"], start_state: "settled"}]}' >"$T/lite-s/given.json"
+  pl="$("$LITE/scripts/personas.sh" "$S3" "$T/lite-s/brief.md" en "$lite_states" 3 12 "$T/lite-s/given.json")"
+  check "lite: personas copies a given file as it is and lists each persona with its turn cap" \
+    "$? $(cmp -s "$T/lite-s/given.json" "$S3/personas.json" && echo same) $(printf '%s' "$pl" | jq -sc 'map([.id, .start_state, .max_steps])')" \
+    '0 same [["ann","fresh",12],["bo","settled",12]]'
+  jq -n '{personas: [{id: "ann", needs: ["a"], start_state: "elsewhere"}]}' >"$T/lite-s/bad.json"
+  "$LITE/scripts/personas.sh" "$S3" "$T/lite-s/brief.md" en "$lite_states" 3 12 "$T/lite-s/bad.json" >/dev/null 2>"$T/lite-s/p.err"
+  check "lite: personas refuses a persona whose start state is not in the config" "$? $(grep -c 'persona ann' "$T/lite-s/p.err")" "1 1"
+  jq -n '{personas: [{id: "ann", needs: ["a"], start_state: "fresh"}, {id: "ann", needs: ["b"], start_state: "fresh"}]}' >"$T/lite-s/dup.json"
+  "$LITE/scripts/personas.sh" "$S3" "$T/lite-s/brief.md" en "$lite_states" 3 12 "$T/lite-s/dup.json" >/dev/null 2>"$T/lite-s/p2.err"
+  check "lite: personas refuses an id used twice" "$? $(grep -c 'used twice: ann' "$T/lite-s/p2.err")" "1 1"
+  printf '%s' 'Here they are: {"personas": [{"id": "cy", "needs": ["c"], "start_state": "settled", "patience": {"max_steps": 8}}]} Enjoy.' >"$SD/generator.txt"
+  pl="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/personas.sh" "$S3" "$T/lite-s/brief.md" "pl, en" "$lite_states" 3 12)"
+  check "lite: personas renders the generator with the count, the cap, the languages and the states, and keeps its object" \
+    "$? $pl $(grep -c -e 'Produce exactly 3 personas' -e 'must be ≤ 12' -e 'one of: pl, en' -e '^- settled: Your plants are in it\.$' -e 'An app for plants' "$S3/generator.md") $(grep -c '{{' "$S3/generator.md")" \
+    '0 {"id":"cy","start_state":"settled","max_steps":8} 5 0'
+  # dialog: the last screenshot copied to the next, the box described
+  R4="$T/lite-s/dlg"; mkdir -p "$R4/shots"
+  printf 'png-1' >"$R4/shots/shot-001.png"; printf 'png-2' >"$R4/shots/shot-002.png"
+  dl="$("$LITE/scripts/dialog.sh" "$R4" confirm 'Delete "Fern"?')"
+  check "lite: dialog copies the last screenshot to the next and describes the box and its buttons" \
+    "$(basename "$dl") $(cat "$R4/shots/shot-003.png") $(cat "$R4/feedback.txt")" \
+    'shot-003.png png-2 A box is shown over the page: "Delete "Fern"?", with the buttons OK and Cancel.'
+  "$LITE/scripts/dialog.sh" "$R4" alert 'Saved' >/dev/null
+  check "lite: an alert has only OK" "$(cat "$R4/feedback.txt")" 'A box is shown over the page: "Saved", with the button OK.'
 fi
 lite_cfg="$(cd "$DIR/.." && pwd)/examples/web-demo/persona-lite"
 check "lite: the web demo's lite config points at files that exist" \

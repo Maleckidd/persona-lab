@@ -1,18 +1,22 @@
 #!/bin/bash
 # finish.sh <S> <persona-id> <done|give_up|max_steps> <reason> <model>
 #
-# Closes one persona run, after R/state-after.md has been read:
+# Closes one persona run, after the end state has been read. The two reads,
+# R/state-before.json and R/state-after.json as browser_evaluate saved them,
+# become R/state-before.md and R/state-after.md (a run that has only the .md
+# files keeps them). Then:
 #   1. the report: the persona writes it in character from its own notes
 #      (R/report.md, the reply as given in R/report.raw);
 #   2. the evidence rule: a bullet under the second or third "## " heading
 #      (Problems and Wishes, in the persona's language) that cites no
 #      [shot-NNN], or one that is not in R/shots/, is dropped and listed under
 #      "## Dropped by the evidence rule";
-#   3. the verdict: a separate judge call compares the needs with the state
-#      before and after (R/judge.json); an earlier judge transcript is kept as
-#      judge.<k>.jsonl, never overwritten;
+#   3. the verdict: three judge calls at once compare the needs with the state
+#      before and after (R/judge-1..3.json); per need, R/judge.json keeps the
+#      verdict two of them agree on, with every vote; an earlier verdict's
+#      transcripts are kept in judge.<k>/, never overwritten;
 #   4. R/outcome.json, with self_report worked out from the verdicts.
-# Prints outcome.json as one line. The judge always runs on sonnet.
+# Prints outcome.json as one line. The judges always run on sonnet.
 set -u
 [ "$#" -eq 5 ] || { echo "usage: finish.sh <S> <persona-id> <done|give_up|max_steps> <reason> <model>" >&2; exit 2; }
 SK="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,6 +26,13 @@ kind="$3"
 reason="$4"
 model="$5"
 R="$S/$id"
+# the state reads, saved by browser_evaluate as JSON strings, as text
+for w in before after; do
+  if [ -f "$R/state-$w.json" ]; then
+    jq -r 'if type == "string" then . else tojson end' "$R/state-$w.json" >"$R/state-$w.md" ||
+      { echo "$R/state-$w.json is not JSON" >&2; exit 1; }
+  fi
+done
 for f in persona.json history.txt actions.log state-before.md state-after.md; do
   [ -f "$R/$f" ] || { echo "missing $R/$f" >&2; exit 1; }
 done
@@ -72,17 +83,45 @@ SHOTS="$R/shots" perl -ne '
   cat "$R/state-after.md"
   printf '\n'
 } >"$R/judge-input.md"
-if [ -f "$R/judge.jsonl" ]; then
+# three judges at once, never overwriting an earlier verdict
+prev="$(ls "$R/judge.jsonl" "$R"/judge-[123].jsonl 2>/dev/null)"
+if [ -n "$prev" ]; then
   k=1
-  while [ -f "$R/judge.$k.jsonl" ]; do k=$((k + 1)); done
-  mv "$R/judge.jsonl" "$R/judge.$k.jsonl"
-  echo "an earlier verdict is kept as $R/judge.$k.jsonl" >&2
+  while [ -e "$R/judge.$k" ]; do k=$((k + 1)); done
+  mkdir "$R/judge.$k"
+  for f in $prev; do mv "$f" "$R/judge.$k/"; done
+  echo "an earlier verdict is kept in $R/judge.$k/" >&2
 fi
-"$SK/scripts/ask.sh" sonnet "$R/judge-system.md" "$R/judge-input.md" "$R/judge.jsonl" >"$R/judge.raw" 2>"$R/judge.err"
-grep -h 'ISOLATION WARNING' "$R/judge.err" >&2
-node "$SK/scripts/json-from-reply.js" "$R/judge.raw" needs >"$R/judge.json" 2>/dev/null &&
-  jq -e '.needs | type == "array"' "$R/judge.json" >/dev/null ||
-  { echo "the judge gave no {\"needs\": [...]} object; see $R/judge.raw" >&2; exit 1; }
+for i in 1 2 3; do
+  "$SK/scripts/ask.sh" sonnet "$R/judge-system.md" "$R/judge-input.md" "$R/judge-$i.jsonl" >"$R/judge-$i.raw" 2>"$R/judge-$i.err" &
+done
+wait
+votes=''
+for i in 1 2 3; do
+  grep -h 'ISOLATION WARNING' "$R/judge-$i.err" >&2
+  if node "$SK/scripts/json-from-reply.js" "$R/judge-$i.raw" needs >"$R/judge-$i.json" 2>/dev/null &&
+    jq -e '.needs | type == "array"' "$R/judge-$i.json" >/dev/null 2>&1; then
+    votes="$votes $R/judge-$i.json"
+  fi
+done
+[ "$(printf '%s' "$votes" | wc -w | tr -d ' ')" -ge 2 ] ||
+  { echo "the judge gave no {\"needs\": [...]} object in two of three calls; see $R/judge-1.raw" >&2; exit 1; }
+# per need, the verdict two of the three judges agree on; with no such verdict,
+# partly when any judge saw something for the need, else unverifiable
+jq -s '
+  def pick: (group_by(.) | map({v: .[0], n: length}) | max_by(.n)) as $top
+    | if $top.n >= 2 then $top.v
+      elif any(.[]; . == "met" or . == "partly") then "partly"
+      else "unverifiable" end;
+  . as $all
+  | {needs: [range(0; $all[0].needs | length) as $i
+      | [$all[] | .needs[$i] | select(. != null)] as $v
+      | ([$v[].verdict] | pick) as $verdict
+      | ([$v[] | select(.verdict == $verdict)][0] // $v[0])
+        + {verdict: $verdict,
+           claimed: (([$v[] | select(.claimed == true)] | length) * 2 > ($v | length)),
+           votes: [$v[].verdict]}]}' $votes >"$R/judge.json" ||
+  { echo "the verdicts could not be combined" >&2; exit 1; }
 
 # 4. the outcome
 # every turn asked the persona once, a reply with no valid action included
