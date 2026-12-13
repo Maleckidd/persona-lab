@@ -4185,7 +4185,7 @@ check "check-config: no model was called, in any of the checks above" \
 # environment on top.
 LITE="$(cd "$DIR/.." && pwd)/lite/persona-lite"
 check "lite: the skill, its scripts, its rig and its five prompts are there" \
-  "$(for f in SKILL.md references/setup.md scripts/ask.sh scripts/cost.sh scripts/wrap.sh scripts/fill-rig.sh scripts/render.sh scripts/start-run.sh scripts/turn.sh scripts/finish.sh scripts/new-session.sh scripts/isolation.sh scripts/personas.sh scripts/dialog.sh scripts/json-from-reply.js assets/rig.js assets/prompts/persona.md assets/prompts/generator.md assets/prompts/judge.md assets/prompts/report.md assets/prompts/canary.md; do [ -f "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
+  "$(for f in SKILL.md references/setup.md scripts/ask.sh scripts/cost.sh scripts/wrap.sh scripts/fill-rig.sh scripts/render.sh scripts/start-run.sh scripts/turn.sh scripts/finish.sh scripts/new-session.sh scripts/isolation.sh scripts/personas.sh scripts/dialog.sh scripts/votes.sh scripts/json-from-reply.js assets/rig.js assets/prompts/persona.md assets/prompts/generator.md assets/prompts/judge.md assets/prompts/report.md assets/prompts/canary.md; do [ -f "$LITE/$f" ] || printf '%s ' "$f"; done)" ""
 check "lite: the scripts are executable and parse" \
   "$(for f in "$LITE"/scripts/*.sh; do { [ -x "$f" ] && bash -n "$f"; } || printf '%s ' "${f##*/}"; done)" ""
 check "lite: every script the skill names is in allowed-tools, by the skill directory, quoted and unquoted" \
@@ -4275,15 +4275,7 @@ while [ "$#" -gt 0 ]; do [ "$1" = "--system-prompt" ] && { sys="$2"; shift; }; s
 cat >/dev/null
 case "$sys" in
   *"write your report"*) r="$(cat "$LITE_STUB_DIR/report.md")" ;;
-  *"You check the result"*)
-     # three judges run at once: each takes the first free number, judge-<i>.txt if there is one
-     r="$(cat "$LITE_STUB_DIR/judge.txt")"
-     for i in 1 2 3; do
-       if mkdir "$LITE_STUB_DIR/jlock-$i" 2>/dev/null; then
-         [ -f "$LITE_STUB_DIR/judge-$i.txt" ] && r="$(cat "$LITE_STUB_DIR/judge-$i.txt")"
-         break
-       fi
-     done ;;
+  *"You check the result"*) r="$(cat "$LITE_STUB_DIR/judge.txt")" ;;
   *"automatic check of the environment"*)
      r='{"canary": "NONE", "tools": [], "project_instructions_seen": "NONE", "personal_data_seen": "NONE", "notes": ""}'
      if [ -f "$LITE_STUB_DIR/leak" ]; then
@@ -4356,7 +4348,6 @@ STUB
     '- **[major]** Watering was hidden [shot-001]' '- **[minor]** No unit on the interval' '- **[minor]** A ghost [shot-009]' \
     '' '## Wishes' '- A water button [shot-003]' '' '## Final remarks' '- No shot needed here' >"$SD/report.md"
   printf '%s' 'Here: {"needs": [{"need": "fern", "verdict": "met", "claimed": true, "evidence": "- Fern", "note": ""}, {"need": "basil", "verdict": "not_met", "claimed": true, "evidence": "", "note": ""}]}' >"$SD/judge.txt"
-  rm -rf "$SD"/jlock-*
   oc="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet 2>"$T/lite-s/finish.err")"
   check "lite: finish drops problems and wishes that cite no screenshot of the run, and keeps the rest" \
     "$(grep -c 'Watering was hidden\|A water button\|No shot needed here' "$R2/report.md") $(sed -n '/^## Dropped by the evidence rule/,$p' "$R2/report.md" | grep -c 'No unit\|A ghost')" "3 2"
@@ -4368,28 +4359,25 @@ STUB
   check "lite: three judges ran, and each need keeps their votes" \
     "$(ls "$R2"/judge-[123].jsonl | wc -l | tr -d ' ') $(printf '%s' "$oc" | jq -c '[.needs[].votes]')" \
     '3 [["met","met","met"],["not_met","not_met","not_met"]]'
-  rm -rf "$SD"/jlock-*
-  printf '%s' '{"needs": [{"need": "fern", "verdict": "met", "claimed": true, "evidence": "- Fern", "note": "one"}, {"need": "basil", "verdict": "met", "claimed": false, "evidence": "x", "note": ""}]}' >"$SD/judge-1.txt"
-  printf '%s' '{"needs": [{"need": "fern", "verdict": "partly", "claimed": true, "evidence": "- Fern", "note": "two"}, {"need": "basil", "verdict": "not_met", "claimed": false, "evidence": "", "note": ""}]}' >"$SD/judge-2.txt"
-  printf '%s' '{"needs": [{"need": "fern", "verdict": "partly", "claimed": false, "evidence": "- Fern", "note": "three"}, {"need": "basil", "verdict": "unverifiable", "claimed": true, "evidence": "", "note": ""}]}' >"$SD/judge-3.txt"
-  oc2="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet 2>"$T/lite-s/finish2.err")"
+  LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet >/dev/null 2>"$T/lite-s/finish2.err"
   check "lite: finish turns the state read saved by browser_evaluate into text" \
     "$(cat "$R2/state-after.md")" "$(printf '# Plants\n- Fern')"
   check "lite: running finish again keeps the earlier verdict's transcripts" \
     "$(ls "$R2/judge.1" | grep -c '^judge-[123]\.jsonl$') $([ -f "$R2/judge-1.jsonl" ] && echo new) $(grep -c 'kept in' "$T/lite-s/finish2.err")" "3 new 1"
-  check "lite: the verdict is what two judges agree on, its note from one of them; with no two alike, partly if any saw something" \
-    "$(printf '%s' "$oc2" | jq -c '[[.needs[].verdict], [.needs[].claimed], (.needs[0].note == "two" or .needs[0].note == "three")]')" \
-    '[["partly","partly"],[true,false],true]'
-  [ "$(printf '%s' "$oc2" | jq -c '[.needs[].verdict]')" = '["partly","partly"]' ] ||
-    printf '      votes: %s; locks: %s\n' "$(printf '%s' "$oc2" | jq -c '[.needs[].votes]')" "$(ls "$SD" | grep jlock | tr '\n' ' ')"
-  rm -f "$SD"/judge-[123].txt; rm -rf "$SD"/jlock-*
-  printf 'no json here' >"$SD/judge-2.txt"
-  oc3="$(LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "both done" sonnet 2>/dev/null)"
-  check "lite: two judges that agree are enough when the third gives no verdict" \
-    "$(printf '%s' "$oc3" | jq -c '[.needs[].votes]')" '[["met","met"],["not_met","not_met"]]'
-  rm -f "$SD/judge-2.txt"; rm -rf "$SD"/jlock-*
+  # votes: the verdict most judges agree on, else partly if any saw something
+  printf '%s' '{"needs": [{"need": "fern", "verdict": "met", "claimed": true, "note": "one"}, {"need": "basil", "verdict": "met", "claimed": false, "note": ""}]}' >"$T/lite-s/v1.json"
+  printf '%s' '{"needs": [{"need": "fern", "verdict": "partly", "claimed": true, "note": "two"}, {"need": "basil", "verdict": "not_met", "claimed": false, "note": ""}]}' >"$T/lite-s/v2.json"
+  printf '%s' '{"needs": [{"need": "fern", "verdict": "partly", "claimed": false, "note": "three"}, {"need": "basil", "verdict": "unverifiable", "claimed": true, "note": ""}]}' >"$T/lite-s/v3.json"
+  printf '%s' '{"needs": [{"need": "fern", "verdict": "not_met", "claimed": false, "note": ""}, {"need": "basil", "verdict": "unverifiable", "claimed": false, "note": ""}]}' >"$T/lite-s/v4.json"
+  check "lite: votes keeps the verdict two judges agree on, with its note and every vote, and the claim most make" \
+    "$("$LITE/scripts/votes.sh" "$T/lite-s/v1.json" "$T/lite-s/v2.json" "$T/lite-s/v3.json" | jq -c '.needs[0] | [.verdict, .note, .claimed, .votes]')" \
+    '["partly","two",true,["met","partly","partly"]]'
+  check "lite: with no two alike, partly if a judge saw something, else unverifiable" \
+    "$("$LITE/scripts/votes.sh" "$T/lite-s/v1.json" "$T/lite-s/v2.json" "$T/lite-s/v3.json" | jq -c '.needs[1].verdict') $("$LITE/scripts/votes.sh" "$T/lite-s/v2.json" "$T/lite-s/v4.json" | jq -c '[.needs[].verdict]')" \
+    '"partly" ["partly","unverifiable"]'
+  check "lite: two judges are enough, and a split claim is not a claim" \
+    "$("$LITE/scripts/votes.sh" "$T/lite-s/v3.json" "$T/lite-s/v4.json" | jq -c '[.needs[1].verdict, .needs[1].claimed]')" '["unverifiable",false]'
   printf 'no json here' >"$SD/judge.txt"
-  rm -rf "$SD"/jlock-*
   LITE_STUB_DIR="$SD" TMPDIR="$T" PATH="$T/litebin2:$PATH" "$LITE/scripts/finish.sh" "$S2" ann done "x" sonnet >/dev/null 2>"$T/lite-s/finish3.err"
   check "lite: finish fails when the judge gives no verdicts" "$? $(grep -c 'the judge gave no' "$T/lite-s/finish3.err")" "1 1"
   # new-session: S under the config's runs/, whether git ignores it, never an existing S

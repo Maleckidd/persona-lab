@@ -106,22 +106,8 @@ for i in 1 2 3; do
 done
 [ "$(printf '%s' "$votes" | wc -w | tr -d ' ')" -ge 2 ] ||
   { echo "the judge gave no {\"needs\": [...]} object in two of three calls; see $R/judge-1.raw" >&2; exit 1; }
-# per need, the verdict two of the three judges agree on; with no such verdict,
-# partly when any judge saw something for the need, else unverifiable
-jq -s '
-  def pick: (group_by(.) | map({v: .[0], n: length}) | max_by(.n)) as $top
-    | if $top.n >= 2 then $top.v
-      elif any(.[]; . == "met" or . == "partly") then "partly"
-      else "unverifiable" end;
-  . as $all
-  | {needs: [range(0; $all[0].needs | length) as $i
-      | [$all[] | .needs[$i] | select(. != null)] as $v
-      | ([$v[].verdict] | pick) as $verdict
-      | ([$v[] | select(.verdict == $verdict)][0] // $v[0])
-        + {verdict: $verdict,
-           claimed: (([$v[] | select(.claimed == true)] | length) * 2 > ($v | length)),
-           votes: [$v[].verdict]}]}' $votes >"$R/judge.json" ||
-  { echo "the verdicts could not be combined" >&2; exit 1; }
+# per need, the verdict two of the three judges agree on (votes.sh)
+"$SK/scripts/votes.sh" $votes >"$R/judge.json" || { echo "the verdicts could not be combined" >&2; exit 1; }
 
 # 4. the outcome
 # every turn asked the persona once, a reply with no valid action included
